@@ -1,6 +1,12 @@
 import 'react-native-gesture-handler';
-import React, { useEffect } from 'react';
-import { AppState, ImageBackground, StatusBar, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  Alert,
+  AppState,
+  ImageBackground,
+  StatusBar,
+  StyleSheet,
+} from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NavigationContainer } from '@react-navigation/native';
@@ -25,6 +31,11 @@ import SavedFingerprintsScreen from './components/screens/SavedFingerprints/Save
 import DeviceScreen from './components/screens/Device/DeviceScreen';
 import FingerprintLiveDataScreen from './components/screens/FingerprintLiveData/FingerprintLiveDataScreen';
 import FingerprintMapScreen from './components/screens/FingerprintMap/FingerprintMapScreen';
+import {
+  ensureFullLocationAccess,
+  locationAccessMessage,
+  openLocationSettings,
+} from './services/location/locationPermissions';
 
 const Tab = createBottomTabNavigator();
 
@@ -52,8 +63,51 @@ const renderSavedIcon = ({ color, size }: { color: string; size: number }) => (
 );
 
 export default function App() {
+  const [locationAccessChecked, setLocationAccessChecked] = useState(false);
+
   useEffect(() => {
     Mapbox.setAccessToken(Config.MAPBOX_PUBLIC_TOKEN ?? '');
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    ensureFullLocationAccess()
+      .then(access => {
+        if (!active) {
+          return;
+        }
+
+        if (!access.granted) {
+          Alert.alert(
+            'Full GPS access required',
+            locationAccessMessage(access),
+            [
+              { text: 'Not now', style: 'cancel' },
+              {
+                text: 'Open Settings',
+                onPress: () => {
+                  openLocationSettings().catch(error =>
+                    console.error('Could not open location settings:', error),
+                  );
+                },
+              },
+            ],
+          );
+        }
+
+        setLocationAccessChecked(true);
+      })
+      .catch(error => {
+        console.error('Unable to check location access:', error);
+        if (active) {
+          setLocationAccessChecked(true);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -79,6 +133,10 @@ export default function App() {
       connectivitySub();
     };
   }, []);
+
+  if (!locationAccessChecked) {
+    return null;
+  }
 
   return (
     <InfluxDBProvider>
