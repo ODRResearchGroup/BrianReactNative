@@ -260,11 +260,7 @@ export async function exportSmellWalkZip(walkId: string): Promise<string> {
     RNFS.writeFile(`${stagingDir}/samples.csv`, csvContents, 'utf8'),
     RNFS.writeFile(
       `${stagingDir}/walk_samples.json`,
-      JSON.stringify(
-        formatExportTimestampFields(samples),
-        null,
-        2,
-      ),
+      JSON.stringify(formatExportTimestampFields(samples), null, 2),
       'utf8',
     ),
     RNFS.writeFile(

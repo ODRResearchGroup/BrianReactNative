@@ -122,8 +122,6 @@ export const BLEProvider = ({ children }: { children: React.ReactNode }) => {
     setConnectedDevice(null);
     setDevices([]);
 
-    requestPermissions();
-
     activeManager.stopDeviceScan();
     activeManager
       .connectedDevices([CUSTOM_SERVICE_UUID, ESS_SERVICE_UUID])

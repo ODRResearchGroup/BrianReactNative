@@ -11,29 +11,35 @@ const isGranted = (permission: string | undefined) =>
 export async function ensureFullLocationAccess(): Promise<FullLocationAccessResult> {
   if (Platform.OS === 'android') {
     try {
-      const foregroundPermissions = [
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
-      ];
-      const foregroundStatus = await PermissionsAndroid.requestMultiple(
-        foregroundPermissions,
-      );
+      const fineLocation = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+      const backgroundLocation =
+        PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION;
+      const hasForegroundAccess = await PermissionsAndroid.check(fineLocation);
 
-      if (
-        !isGranted(
-          foregroundStatus[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION],
-        )
-      ) {
-        return { granted: false, reason: 'foreground' };
+      if (!hasForegroundAccess) {
+        const foregroundStatus = await PermissionsAndroid.requestMultiple([
+          fineLocation,
+          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+        ]);
+
+        if (!isGranted(foregroundStatus[fineLocation])) {
+          return { granted: false, reason: 'foreground' };
+        }
       }
 
       if (Platform.Version >= 29) {
-        const backgroundStatus = await PermissionsAndroid.request(
-          PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION,
+        const hasBackgroundAccess = await PermissionsAndroid.check(
+          backgroundLocation,
         );
 
-        if (!isGranted(backgroundStatus)) {
-          return { granted: false, reason: 'background' };
+        if (!hasBackgroundAccess) {
+          const backgroundStatus = await PermissionsAndroid.request(
+            backgroundLocation,
+          );
+
+          if (!isGranted(backgroundStatus)) {
+            return { granted: false, reason: 'background' };
+          }
         }
       }
 
