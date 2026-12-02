@@ -32,6 +32,7 @@ import {
   GAS_FRAME_CHARACTERISTIC_UUID,
   ENV_FRAME_CHARACTERISTIC_UUID,
   isBoardStatusBitSet,
+  SENSOR_DEFINITIONS,
 } from '../../../sensors';
 
 import Dot from '../SmellWalk/components/Dot';
@@ -214,60 +215,106 @@ export default function DeviceScreen() {
       const connectedDeviceInstance = await connectToDevice(selectedDevice);
 
       setPhase('discovering');
-      const discoveredSpecifications = new Map(
-        [
-          {
-            serviceUUID: CUSTOM_SERVICE_UUID,
-            characteristicUUID: GAS_FRAME_CHARACTERISTIC_UUID,
-            label: 'Gas frame',
-            sensorKey: 'Gas frame',
-            format: 'gas-frame' as const,
-            emitEvent: true,
-          },
-          {
-            serviceUUID: CUSTOM_SERVICE_UUID,
-            characteristicUUID: ENV_FRAME_CHARACTERISTIC_UUID,
-            label: 'Environmental frame',
-            sensorKey: 'Environmental frame',
-            format: 'env-frame' as const,
-            emitEvent: true,
-          },
-          ...BATTERY_CHARACTERISTIC_DEFINITIONS,
-        ].map(definition => [
-          `${normalizeUuid(definition.serviceUUID)}:${normalizeUuid(
-            definition.characteristicUUID,
-          )}`,
-          definition,
-        ]),
-      );
-      const notificationSpecs: {
+      type NotificationSpec = {
         serviceUUID: string;
         characteristicUUID: string;
         label: string;
         sensorKey: string;
         format?: 'float32' | 'uint8' | 'gas-frame' | 'env-frame';
         emitEvent?: boolean;
-      }[] = [];
+      };
+      const frameSpecifications = [
+        {
+          serviceUUID: CUSTOM_SERVICE_UUID,
+          characteristicUUID: GAS_FRAME_CHARACTERISTIC_UUID,
+          label: 'Gas frame',
+          sensorKey: 'Gas frame',
+          format: 'gas-frame' as const,
+          emitEvent: true,
+        },
+        {
+          serviceUUID: CUSTOM_SERVICE_UUID,
+          characteristicUUID: ENV_FRAME_CHARACTERISTIC_UUID,
+          label: 'Environmental frame',
+          sensorKey: 'Environmental frame',
+          format: 'env-frame' as const,
+          emitEvent: true,
+        },
+      ];
+      const discoveredSpecifications = new Map(
+        [...frameSpecifications, ...BATTERY_CHARACTERISTIC_DEFINITIONS].map(
+          definition => [
+            `${normalizeUuid(definition.serviceUUID)}:${normalizeUuid(
+              definition.characteristicUUID,
+            )}`,
+            definition,
+          ],
+        ),
+      );
+      const legacySpecifications = new Map(
+        SENSOR_DEFINITIONS.map(definition => [
+          `${normalizeUuid(definition.serviceUUID)}:${normalizeUuid(
+            definition.characteristicUUID,
+          )}`,
+          definition,
+        ]),
+      );
+      const frameNotificationSpecs: NotificationSpec[] = [];
+      const batteryNotificationSpecs: NotificationSpec[] = [];
+      const legacyNotificationSpecs: NotificationSpec[] = [];
 
       for (const service of await connectedDeviceInstance.services()) {
         for (const characteristic of await service.characteristics()) {
-          const definition = discoveredSpecifications.get(
-            `${normalizeUuid(service.uuid)}:${normalizeUuid(
-              characteristic.uuid,
-            )}`,
-          );
+          const characteristicKey = `${normalizeUuid(
+            service.uuid,
+          )}:${normalizeUuid(characteristic.uuid)}`;
+          const definition = discoveredSpecifications.get(characteristicKey);
           if (definition) {
-            notificationSpecs.push({
+            const spec: NotificationSpec = {
               serviceUUID: service.uuid,
               characteristicUUID: characteristic.uuid,
               label: definition.label,
               sensorKey: definition.sensorKey,
               format: definition.format,
               emitEvent: definition.emitEvent,
+            };
+            if (
+              frameSpecifications.some(
+                frame =>
+                  normalizeUuid(frame.characteristicUUID) ===
+                  normalizeUuid(characteristic.uuid),
+              )
+            ) {
+              frameNotificationSpecs.push(spec);
+            } else {
+              batteryNotificationSpecs.push(spec);
+            }
+            continue;
+          }
+
+          const legacyDefinition = legacySpecifications.get(characteristicKey);
+          if (legacyDefinition && characteristic.isNotifiable) {
+            legacyNotificationSpecs.push({
+              serviceUUID: service.uuid,
+              characteristicUUID: characteristic.uuid,
+              label: legacyDefinition.label,
+              sensorKey: legacyDefinition.key,
+              format: 'float32',
+              emitEvent: true,
             });
           }
         }
       }
+
+      const useFrames =
+        connectedDeviceInstance.mtu >= 61 && frameNotificationSpecs.length > 0;
+      const sensorNotificationSpecs = useFrames
+        ? frameNotificationSpecs
+        : legacyNotificationSpecs;
+      const notificationSpecs = [
+        ...sensorNotificationSpecs,
+        ...batteryNotificationSpecs,
+      ];
 
       if (notificationSpecs.length === 0) {
         throw new Error(
