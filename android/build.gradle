@@ -22,6 +22,7 @@ buildscript {
 
 allprojects {
     repositories {
+        maven { url "https://dl.cloudsmith.io/public/indooratlas/mvn-public/maven/" }
         maven {
             url 'https://api.mapbox.com/downloads/v2/releases/maven'
             authentication { basic(BasicAuthentication) }

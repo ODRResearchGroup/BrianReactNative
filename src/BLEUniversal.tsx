@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { BleManager, Device, State } from 'react-native-ble-plx';
+import { ingestBeaconAdvertisement } from './services/beacons/beaconScanner';
 import { PermissionsAndroid, Platform } from 'react-native';
 import mitt from 'mitt';
 import { AppEventEmitter, BLEDataUpdated } from './types/events';
@@ -88,18 +89,71 @@ export const BLEProvider = ({ children }: { children: React.ReactNode }) => {
   }>({});
   const [boardStatus, setBoardStatus] = useState<number | null>(null);
 
+  // One scan runs for the life of the provider. Discovery lists e-Nose devices only
+  // while discoveryActiveRef is true; beacon advertisements always reach the beacon scanner.
+  const ambientScanRef = useRef<BleManager | null>(null);
+  const discoveryActiveRef = useRef(false);
   const scanTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scanSettleRef = useRef<{
     resolve: () => void;
     reject: (error: unknown) => void;
   } | null>(null);
 
+  const handleAdvertisement = useCallback((device: Device) => {
+    ingestBeaconAdvertisement(device);
+
+    if (!discoveryActiveRef.current) {
+      return;
+    }
+
+    const advertisedName = device.name || device.localName;
+    const advertisedServices = (device.serviceUUIDs || []).map(uuid =>
+      uuid.toLowerCase(),
+    );
+    const isBrianDevice =
+      (!!advertisedName && /^brian(?:-|$)/i.test(advertisedName)) ||
+      advertisedServices.includes(ESS_SERVICE_UUID) ||
+      advertisedServices.includes(CUSTOM_SERVICE_UUID_NORMALIZED);
+
+    if (isBrianDevice) {
+      setDevices(prevDevices =>
+        prevDevices.find(d => d.id === device.id)
+          ? prevDevices
+          : [...prevDevices, device],
+      );
+    }
+  }, []);
+
+  const startAmbientScan = useCallback(
+    (target: BleManager) => {
+      if (ambientScanRef.current === target) {
+        return;
+      }
+      ambientScanRef.current = target;
+      target.startDeviceScan(
+        null,
+        { allowDuplicates: true, scanMode: 2 },
+        (error, device) => {
+          if (error) {
+            console.warn('BLE scan stopped:', error.message);
+            ambientScanRef.current = null;
+            return;
+          }
+          if (device) {
+            handleAdvertisement(device);
+          }
+        },
+      );
+    },
+    [handleAdvertisement],
+  );
+
   const endScan = useCallback((error?: unknown) => {
     if (scanTimeoutRef.current) {
       clearTimeout(scanTimeoutRef.current);
       scanTimeoutRef.current = null;
     }
-    managerRef.current?.stopDeviceScan();
+    discoveryActiveRef.current = false;
 
     const settle = scanSettleRef.current;
     scanSettleRef.current = null;
@@ -125,6 +179,14 @@ export const BLEProvider = ({ children }: { children: React.ReactNode }) => {
     requestPermissions();
 
     activeManager.stopDeviceScan();
+    ambientScanRef.current = null;
+    waitForPoweredOn(activeManager)
+      .then(ready => {
+        if (ready) {
+          startAmbientScan(activeManager);
+        }
+      })
+      .catch(() => undefined);
     activeManager
       .connectedDevices([CUSTOM_SERVICE_UUID, ESS_SERVICE_UUID])
       .then(staleDevices =>
@@ -138,12 +200,13 @@ export const BLEProvider = ({ children }: { children: React.ReactNode }) => {
 
     return () => {
       endScan();
+      ambientScanRef.current = null;
       if (managerRef.current === activeManager) {
         managerRef.current = null;
       }
       activeManager.destroy();
     };
-  }, [endScan, getManager]);
+  }, [endScan, getManager, startAmbientScan]);
 
   // Request Android permissions
   const requestPermissions = async (): Promise<boolean> => {
@@ -194,46 +257,8 @@ export const BLEProvider = ({ children }: { children: React.ReactNode }) => {
 
     return new Promise<void>((resolve, reject) => {
       scanSettleRef.current = { resolve, reject };
-
-      activeManager.startDeviceScan(
-        null,
-        { allowDuplicates: false, scanMode: 2 },
-        (error, device) => {
-          if (error) {
-            console.error('Scan error:', error);
-            endScan(error);
-            return;
-          }
-
-          const advertisedName = device?.name || device?.localName;
-          const advertisedServices = (device?.serviceUUIDs || []).map(uuid =>
-            uuid.toLowerCase(),
-          );
-          const isBrianDevice =
-            !!device &&
-            ((!!advertisedName && /^brian(?:-|$)/i.test(advertisedName)) ||
-              advertisedServices.includes(ESS_SERVICE_UUID) ||
-              advertisedServices.includes(CUSTOM_SERVICE_UUID_NORMALIZED));
-
-          if (device) {
-            console.log(
-              `BLE advertisement: ${advertisedName || '<unnamed>'} (${
-                device.id
-              })`,
-              advertisedServices,
-            );
-          }
-
-          if (isBrianDevice) {
-            setDevices(prevDevices => {
-              if (!prevDevices.find(d => d.id === device.id)) {
-                return [...prevDevices, device];
-              }
-              return prevDevices;
-            });
-          }
-        },
-      );
+      discoveryActiveRef.current = true;
+      startAmbientScan(activeManager);
 
       scanTimeoutRef.current = setTimeout(() => {
         endScan();

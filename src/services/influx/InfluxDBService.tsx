@@ -44,6 +44,21 @@ import {
 } from '../background/SmellWalkForegroundService';
 import { ensureFullLocationAccess } from '../location/locationPermissions';
 import { DateTime } from 'luxon';
+import { getBeaconReadings } from '../beacons/beaconScanner';
+import type { BeaconReading } from '../indoor/positioning';
+import {
+  IA_FIX_MAX_AGE_MS,
+  onIndoorAtlasFix,
+  onIndoorAtlasFloorPlan,
+  type IndoorAtlasFloorPlan,
+  startIndoorAtlas,
+  stopIndoorAtlas,
+} from '../indoor/indoorAtlas';
+import {
+  choosePosition,
+  environmentForSource,
+  type PositionSource,
+} from '../indoor/positionSource';
 
 export type LiveLocation = {
   latitude: number;
@@ -56,6 +71,7 @@ type InfluxDBContextType = {
   isConnected: boolean;
   location: LiveLocation | null;
   trail: LiveLocation[];
+  floorPlan: IndoorAtlasFloorPlan | null;
   isSmellWalkActive: boolean;
   walkId: string | null;
   startSmellWalk: (
@@ -92,6 +108,21 @@ function distanceM(a: LiveLocation, b: LiveLocation): number {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+// Adds a point to the walk trail, skipping points that barely move.
+function trailWithPoint(
+  previous: LiveLocation[],
+  next: LiveLocation,
+): LiveLocation[] {
+  const last = previous[previous.length - 1];
+  if (last && distanceM(last, next) < TRAIL_MIN_DISTANCE_M) {
+    return previous;
+  }
+  const updated = [...previous, next];
+  return updated.length > TRAIL_MAX_POINTS
+    ? updated.slice(-TRAIL_MAX_POINTS)
+    : updated;
+}
+
 function toLiveLocation(position: GeoPosition): LiveLocation {
   return {
     latitude: position.coords.latitude,
@@ -115,17 +146,73 @@ function getInfluxClient(): InfluxClient {
   return influxClient;
 }
 
+type SamplePosition = {
+  positionSource: PositionSource;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyM: number | null;
+  posXM: number | null;
+  posYM: number | null;
+  beaconRssi: Record<string, number>;
+  beaconRssiJson: string | null;
+};
+
+function currentIndoorFix(
+  fix: { latitude: number; longitude: number; recordedAt: number } | null,
+): { latitude: number; longitude: number } | null {
+  if (!fix || Date.now() - fix.recordedAt > IA_FIX_MAX_AGE_MS) {
+    return null;
+  }
+  return { latitude: fix.latitude, longitude: fix.longitude };
+}
+
+function buildSamplePosition(
+  location: LiveLocation | null,
+  beacons: BeaconReading[],
+  indoorFix: { latitude: number; longitude: number } | null,
+): SamplePosition {
+  const beaconRssi: Record<string, number> = {};
+  beacons.forEach(beacon => {
+    beaconRssi[beacon.beaconId] = beacon.rssi;
+  });
+  const beaconRssiJson = beacons.length > 0 ? JSON.stringify(beaconRssi) : null;
+
+  const choice = choosePosition({
+    beaconsHeard: beacons.length > 0,
+    indoorFix,
+    gps: location
+      ? {
+          latitude: location.latitude,
+          longitude: location.longitude,
+          accuracyM: location.accuracyM,
+        }
+      : null,
+  });
+
+  return {
+    positionSource: choice.source,
+    latitude: choice.latitude,
+    longitude: choice.longitude,
+    accuracyM: choice.accuracyM,
+    posXM: null,
+    posYM: null,
+    beaconRssi,
+    beaconRssiJson,
+  };
+}
+
 function buildInfluxPoints(
   walkId: string,
   deviceName: string,
   readings: Record<string, number>,
-  location: LiveLocation | null,
+  position: SamplePosition,
   recordedAt: number,
 ): InfluxPoint[] {
-  const tags = {
+  const tags: Record<string, string> = {
     device_name: deviceName || 'unknown',
     walk_id: walkId,
     date: DateTime.fromMillis(recordedAt).toFormat('yyyy-MM-dd'),
+    environment: environmentForSource(position.positionSource),
   };
 
   const fields: Record<string, string | number | boolean> = {};
@@ -146,14 +233,23 @@ function buildInfluxPoints(
     return [];
   }
 
-  if (location) {
-    fields.latitude = location.latitude;
-    fields.longitude = location.longitude;
-
-    if (location.accuracyM !== null && Number.isFinite(location.accuracyM)) {
-      fields.accuracy_m = location.accuracyM;
-    }
+  if (position.latitude !== null && position.longitude !== null) {
+    fields.latitude = position.latitude;
+    fields.longitude = position.longitude;
   }
+
+  if (position.accuracyM !== null) {
+    fields.accuracy_m = position.accuracyM;
+  }
+
+  if (position.posXM !== null && position.posYM !== null) {
+    fields.pos_x_m = position.posXM;
+    fields.pos_y_m = position.posYM;
+  }
+
+  Object.entries(position.beaconRssi).forEach(([beaconId, rssi]) => {
+    fields[`rssi_${beaconId}`] = rssi;
+  });
 
   return [
     {
@@ -172,12 +268,56 @@ export const InfluxDBProvider = ({
 }) => {
   const [location, setLocation] = useState<LiveLocation | null>(null);
   const [trail, setTrail] = useState<LiveLocation[]>([]);
+  const [floorPlan, setFloorPlan] = useState<IndoorAtlasFloorPlan | null>(null);
   const [isSmellWalkActive, setIsSmellWalkActive] = useState(false);
   const [walkId, setWalkId] = useState<string | null>(null);
 
   const latestLocationRef = useRef<LiveLocation | null>(null);
   const isSmellWalkActiveRef = useRef(false);
   const walkIdRef = useRef<string | null>(null);
+  const beaconsHeardRef = useRef(false);
+  const iaFixRef = useRef<{
+    latitude: number;
+    longitude: number;
+    recordedAt: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const unsubscribePlan = onIndoorAtlasFloorPlan(setFloorPlan);
+    const unsubscribe = onIndoorAtlasFix(fix => {
+      iaFixRef.current = {
+        latitude: fix.latitude,
+        longitude: fix.longitude,
+        recordedAt: Date.now(),
+      };
+    });
+    const tickIndoor = () => {
+      const heard = getBeaconReadings().length > 0;
+      beaconsHeardRef.current = heard;
+      const indoorFix = currentIndoorFix(iaFixRef.current);
+      if (!indoorFix) {
+        return;
+      }
+      const fix: LiveLocation = {
+        latitude: indoorFix.latitude,
+        longitude: indoorFix.longitude,
+        accuracyM: null,
+        recordedAt: iaFixRef.current ? iaFixRef.current.recordedAt : Date.now(),
+      };
+      setLocation(previous =>
+        previous && distanceM(previous, fix) < 0.05 ? previous : fix,
+      );
+      if (isSmellWalkActiveRef.current) {
+        setTrail(previous => trailWithPoint(previous, fix));
+      }
+    };
+    const id = setInterval(tickIndoor, 1000);
+    return () => {
+      clearInterval(id);
+      unsubscribe();
+      unsubscribePlan();
+    };
+  }, []);
 
   const walkReadingsRef = useRef<Record<string, number>>({});
   const walkDeviceIdRef = useRef('unknown');
@@ -247,27 +387,14 @@ export const InfluxDBProvider = ({
           }
 
           latestLocationRef.current = nextLocation;
-          setLocation(nextLocation);
 
-          if (isSmellWalkActiveRef.current) {
+          if (!beaconsHeardRef.current && !currentIndoorFix(iaFixRef.current)) {
+            setLocation(nextLocation);
             const accurateEnough =
               nextLocation.accuracyM === null ||
               nextLocation.accuracyM <= TRAIL_MAX_ACCURACY_M;
-
-            if (accurateEnough) {
-              setTrail(previous => {
-                const last = previous[previous.length - 1];
-                if (
-                  last &&
-                  distanceM(last, nextLocation) < TRAIL_MIN_DISTANCE_M
-                ) {
-                  return previous;
-                }
-                const next = [...previous, nextLocation];
-                return next.length > TRAIL_MAX_POINTS
-                  ? next.slice(-TRAIL_MAX_POINTS)
-                  : next;
-              });
+            if (isSmellWalkActiveRef.current && accurateEnough) {
+              setTrail(previous => trailWithPoint(previous, nextLocation));
             }
           }
         },
@@ -326,7 +453,11 @@ export const InfluxDBProvider = ({
       return typeof value === 'number' && Number.isFinite(value) ? value : null;
     };
 
-    const currentLocation = latestLocationRef.current;
+    const position = buildSamplePosition(
+      latestLocationRef.current,
+      getBeaconReadings(),
+      currentIndoorFix(iaFixRef.current),
+    );
     const recordedAt = Date.now();
     const deviceId = walkDeviceIdRef.current || 'unknown';
     const deviceName = walkDeviceNameRef.current || 'unknown';
@@ -341,9 +472,13 @@ export const InfluxDBProvider = ({
         tagsJson: null,
         photoPath: null,
         recordedAt,
-        latitude: currentLocation?.latitude ?? null,
-        longitude: currentLocation?.longitude ?? null,
-        accuracyM: currentLocation?.accuracyM ?? null,
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracyM: position.accuracyM,
+        positionSource: position.positionSource,
+        posXM: position.posXM,
+        posYM: position.posYM,
+        beaconRssiJson: position.beaconRssiJson,
 
         ch4: valueFor('CH4'),
         nh3: valueFor('NH3'),
@@ -383,7 +518,7 @@ export const InfluxDBProvider = ({
           currentWalkId,
           deviceName,
           readings,
-          currentLocation,
+          position,
           recordedAt,
         );
 
@@ -553,6 +688,11 @@ export const InfluxDBProvider = ({
         return;
       }
 
+      // IndoorAtlas gives the indoor position while a walk runs.
+      startIndoorAtlas().catch(error =>
+        console.warn('IndoorAtlas did not start', error),
+      );
+
       const locationAccess = await ensureFullLocationAccess();
       if (!locationAccess.granted) {
         throw new Error(
@@ -604,7 +744,23 @@ export const InfluxDBProvider = ({
       isSmellWalkActiveRef.current = true;
 
       setWalkId(nextWalkId);
-      setTrail(latestLocationRef.current ? [latestLocationRef.current] : []);
+      // The trail starts at the position the walk starts from. Older fixes are not used,
+      // so the line does not jump in from where the user was before.
+      const indoorStart = currentIndoorFix(iaFixRef.current);
+      const gpsStart = latestLocationRef.current;
+      const startFix: LiveLocation | null = indoorStart
+        ? {
+            latitude: indoorStart.latitude,
+            longitude: indoorStart.longitude,
+            accuracyM: null,
+            recordedAt: iaFixRef.current?.recordedAt ?? now,
+          }
+        : gpsStart &&
+          now - gpsStart.recordedAt <= IA_FIX_MAX_AGE_MS &&
+          !beaconsHeardRef.current
+        ? gpsStart
+        : null;
+      setTrail(startFix ? [startFix] : []);
       setIsSmellWalkActive(true);
 
       try {
@@ -654,6 +810,7 @@ export const InfluxDBProvider = ({
 
       setWalkId(null);
       setTrail([]);
+      stopIndoorAtlas();
     }
 
     return completedWalkId;
@@ -793,6 +950,7 @@ export const InfluxDBProvider = ({
         isConnected: true,
         location,
         trail,
+        floorPlan,
         isSmellWalkActive,
         walkId,
         startSmellWalk,
