@@ -4,6 +4,8 @@ import ReactNativeBlobUtil from 'react-native-blob-util';
 import { zip } from 'react-native-zip-archive';
 import Share from 'react-native-share';
 import { DateTime } from 'luxon';
+import { nearestStation } from '../indoor/stations';
+import type { PositionSource } from '../indoor/positionSource';
 import {
   listAnnotationsByWalkId,
   listAllSensorRecords,
@@ -99,6 +101,36 @@ export async function exportAllData(): Promise<void> {
   });
 }
 
+function environmentForSource(source: string): string {
+  return source === 'beacons'
+    ? 'indoor'
+    : source === 'gps'
+    ? 'outdoor'
+    : 'unknown';
+}
+
+type PlaceInput = {
+  positionSource?: string | null;
+  posXM?: number | null;
+  posYM?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
+};
+
+function stationColumns(record: PlaceInput): (string | number | null)[] {
+  const match = nearestStation({
+    positionSource: (record.positionSource ?? 'none') as PositionSource,
+    latitude: record.latitude ?? null,
+    longitude: record.longitude ?? null,
+  });
+  const inRange = match.inRange && match.station !== null;
+  return [
+    inRange ? match.station!.id : null,
+    inRange ? match.station!.plantedSmell : null,
+    match.distanceM !== null ? Math.round(match.distanceM * 100) / 100 : null,
+  ];
+}
+
 function csvValue(value: string | number | null | undefined): string {
   if (value === null || value === undefined) {
     return '';
@@ -163,6 +195,11 @@ async function writeSmellWalkCsvFile(walkId: string): Promise<{
     'latitude',
     'longitude',
     'accuracy_m',
+    'position_source',
+    'environment',
+    'pos_x_m',
+    'pos_y_m',
+    'beacon_rssi_json',
     'ch4',
     'nh3',
     'hcho',
@@ -179,6 +216,9 @@ async function writeSmellWalkCsvFile(walkId: string): Promise<{
     'humidity',
     'altitude',
     'bme680_gas_resistance',
+    'nearest_station_id',
+    'nearest_station_planted_smell',
+    'station_distance_m',
   ];
   const lines = [
     headers.join(','),
@@ -189,6 +229,11 @@ async function writeSmellWalkCsvFile(walkId: string): Promise<{
         record.latitude,
         record.longitude,
         record.accuracyM,
+        record.positionSource ?? null,
+        environmentForSource(record.positionSource ?? 'none'),
+        record.posXM ?? null,
+        record.posYM ?? null,
+        record.beaconRssiJson ?? null,
         record.ch4,
         record.nh3,
         record.hcho,
@@ -205,6 +250,7 @@ async function writeSmellWalkCsvFile(walkId: string): Promise<{
         record.humidity,
         record.altitude,
         record.bme680GasResistance,
+        ...stationColumns(record),
       ]
         .map(csvValue)
         .join(','),

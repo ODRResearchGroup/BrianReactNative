@@ -90,6 +90,10 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode buildVersionCode
         versionName buildVersionName
+        manifestPlaceholders = [
+            INDOOR_ATLAS_API_KEY: project.env.get("INDOOR_ATLAS_API_KEY", ""),
+            INDOOR_ATLAS_API_SECRET: project.env.get("INDOOR_ATLAS_API_SECRET", "")
+        ]
     }
     signingConfigs {
         debug {
@@ -125,6 +129,7 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation 'com.indooratlas.android:indooratlas-android-sdk:3.8.1@aar'
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

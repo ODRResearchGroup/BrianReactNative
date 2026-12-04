@@ -18,6 +18,10 @@ export type SensorRecord = {
   latitude: number | null;
   longitude: number | null;
   accuracyM?: number | null;
+  positionSource?: 'gps' | 'beacons' | 'checkpoint' | 'none' | null;
+  posXM?: number | null;
+  posYM?: number | null;
+  beaconRssiJson?: string | null;
   ch4: number | null;
   nh3: number | null;
   hcho: number | null;
@@ -402,6 +406,16 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
       await db.executeSql('ALTER TABLE walks ADD COLUMN resumed_at INTEGER;');
     } catch {}
     await migrateSensorRecordsSchemaForNullableChannels(db);
+    for (const statement of [
+      'ALTER TABLE sensor_records ADD COLUMN position_source TEXT;',
+      'ALTER TABLE sensor_records ADD COLUMN pos_x_m REAL;',
+      'ALTER TABLE sensor_records ADD COLUMN pos_y_m REAL;',
+      'ALTER TABLE sensor_records ADD COLUMN beacon_rssi_json TEXT;',
+    ]) {
+      try {
+        await db.executeSql(statement);
+      } catch {}
+    }
     await db.executeSql(`
       UPDATE sensor_records
       SET walk_id = title
@@ -502,50 +516,95 @@ export async function insertSensorRecord(
   row: Omit<SensorRecord, 'syncStatus' | 'syncedAt'>,
 ): Promise<void> {
   const db = await getDb();
+  const columns = [
+    'id',
+    'title',
+    'description',
+    'walk_id',
+    'record_type',
+    'photo_path',
+    'recordedAt',
+    'latitude',
+    'longitude',
+    'accuracy_m',
+    'position_source',
+    'pos_x_m',
+    'pos_y_m',
+    'beacon_rssi_json',
+    'ch4',
+    'nh3',
+    'hcho',
+    'voc',
+    'odour',
+    'h2s',
+    'etoh',
+    'no2',
+    'co',
+    'smoke',
+    'h2',
+    'temperature',
+    'pressure',
+    'humidity',
+    'altitude',
+    'bme680_gas_resistance',
+    'delta_ch4',
+    'delta_nh3',
+    'delta_hcho',
+    'delta_voc',
+    'delta_odour',
+    'delta_h2s',
+    'delta_etoh',
+    'delta_no2',
+    'sync_status',
+    'synced_at',
+  ];
+  const values: (string | number | null)[] = [
+    row.id,
+    row.title,
+    row.description,
+    row.walkId ?? null,
+    row.recordType ?? 'fingerprint',
+    row.photoPath ?? null,
+    row.recordedAt,
+    row.latitude ?? null,
+    row.longitude ?? null,
+    row.accuracyM ?? null,
+    row.positionSource ?? null,
+    row.posXM ?? null,
+    row.posYM ?? null,
+    row.beaconRssiJson ?? null,
+    row.ch4,
+    row.nh3,
+    row.hcho,
+    row.voc,
+    row.odour,
+    row.h2s,
+    row.etoh,
+    row.no2,
+    row.co ?? null,
+    row.smoke ?? null,
+    row.h2 ?? null,
+    row.temperature ?? null,
+    row.pressure ?? null,
+    row.humidity ?? null,
+    row.altitude ?? null,
+    row.bme680GasResistance ?? null,
+    row.deltaCh4 ?? null,
+    row.deltaNh3 ?? null,
+    row.deltaHcho ?? null,
+    row.deltaVoc ?? null,
+    row.deltaOdour ?? null,
+    row.deltaH2s ?? null,
+    row.deltaEtoh ?? null,
+    row.deltaNo2 ?? null,
+    'pending',
+    null,
+  ];
   await db.executeSql(
-    `INSERT OR REPLACE INTO sensor_records (
-      id, title, description, walk_id, record_type, photo_path, recordedAt, latitude, longitude, accuracy_m,
-      ch4, nh3, hcho, voc, odour, h2s, etoh, no2, co, smoke, h2, temperature, pressure, humidity, altitude, bme680_gas_resistance,
-      delta_ch4, delta_nh3, delta_hcho, delta_voc,
-      delta_odour, delta_h2s, delta_etoh, delta_no2,
-      sync_status, synced_at
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL);`,
-    [
-      row.id,
-      row.title,
-      row.description,
-      row.walkId ?? null,
-      row.recordType ?? 'fingerprint',
-      row.photoPath ?? null,
-      row.recordedAt,
-      row.latitude ?? null,
-      row.longitude ?? null,
-      row.accuracyM ?? null,
-      row.ch4,
-      row.nh3,
-      row.hcho,
-      row.voc,
-      row.odour,
-      row.h2s,
-      row.etoh,
-      row.no2,
-      row.co ?? null,
-      row.smoke ?? null,
-      row.h2 ?? null,
-      row.temperature ?? null,
-      row.pressure ?? null,
-      row.humidity ?? null,
-      row.altitude ?? null,
-      row.bme680GasResistance ?? null,
-      row.deltaCh4 ?? null,
-      row.deltaNh3 ?? null,
-      row.deltaHcho ?? null,
-      row.deltaVoc ?? null,
-      row.deltaOdour ?? null,
-      row.deltaH2s ?? null,
-      row.deltaEtoh ?? null,
-      row.deltaNo2 ?? null,
-    ],
+    `INSERT OR REPLACE INTO sensor_records (${columns.join(
+      ', ',
+    )}) VALUES (${columns.map(() => '?').join(', ')});`,
+    values,
   );
 }
 
@@ -730,6 +789,10 @@ function mapSensorRecord(r: any): SensorRecord {
     latitude: r.latitude ?? null,
     longitude: r.longitude ?? null,
     accuracyM: r.accuracy_m ?? null,
+    positionSource: r.position_source ?? null,
+    posXM: r.pos_x_m ?? null,
+    posYM: r.pos_y_m ?? null,
+    beaconRssiJson: r.beacon_rssi_json ?? null,
     ch4: r.ch4,
     nh3: r.nh3,
     hcho: r.hcho,

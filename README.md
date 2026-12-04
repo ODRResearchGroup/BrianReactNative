@@ -46,21 +46,30 @@ The generated APK is also available at
 
 ### Android releases and updates
 
-Merging to `main` runs `.github/workflows/release.yml`. It builds a signed APK,
-publishes it with `version.json` to a GitHub Release, and the Android app checks
-that metadata on launch and resume. The first update requires enabling
-`Allow from this source` for Brian e-Nose in Android settings.
+Run `.github/workflows/release.yml` manually with `publish_release` enabled. It
+builds a signed APK, publishes it with `version.json` to a GitHub Release, and
+the Android app checks that metadata on launch and resume. The first update
+requires enabling `Allow from this source` for Brian e-Nose in Android settings.
 
-Configure these GitHub Actions secrets before the first release:
+Configure these GitHub Actions repository variables before the first release:
+
+- `BRIAN_BACKEND_URL`: HTTPS URL for BrianBackend
+- `MAPBOX_PUBLIC_TOKEN`: public Mapbox token used by the app
+
+Configure these GitHub Actions repository secrets:
 
 - `KEYSTORE_BASE64`: base64-encoded release keystore
 - `KEYSTORE_PASSWORD`: keystore password
 - `KEY_ALIAS`: release key alias
 - `KEY_PASSWORD`: release key password
+- `MAPBOX_DOWNLOADS_TOKEN`: token used to download the Mapbox Android SDK
+- `INDOOR_ATLAS_API_KEY` and `INDOOR_ATLAS_API_SECRET`: credentials for IndoorAtlas; optional if IndoorAtlas is not configured
 
-The mobile APK contains only `BRIAN_BACKEND_URL`. InfluxDB credentials belong
-on BrianBackend, never in the React Native `.env` file. The app obtains a
-short-lived backend session at runtime.
+The workflow checks required configuration before building and writes the
+backend URL, Mapbox token, and optional IndoorAtlas credentials to the React
+Native `.env` file. InfluxDB credentials belong on BrianBackend, never in the
+React Native `.env` file. The app obtains a short-lived backend session at
+runtime.
 
 The same keystore must be used for every release or Android will reject the APK
 as an update to an already-installed app.

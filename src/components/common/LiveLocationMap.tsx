@@ -6,13 +6,18 @@ import Mapbox, {
   ShapeSource,
   CircleLayer,
   LineLayer,
+  ImageSource,
+  RasterLayer,
 } from '@rnmapbox/maps';
+import type { IndoorAtlasFloorPlan } from '../../services/indoor/indoorAtlas';
 
 type Coordinate = { latitude: number; longitude: number };
 
 type LiveLocationMapProps = {
   coordinates: Coordinate | null;
   trail: Coordinate[];
+  // The IndoorAtlas floor plan, drawn exactly where IndoorAtlas places it. Optional.
+  floorPlan?: IndoorAtlasFloorPlan | null;
 };
 
 const MAP_STYLE_URL =
@@ -29,6 +34,10 @@ const trailLineStyle = {
   lineOpacity: 0.9,
   lineJoin: 'round' as const,
   lineCap: 'round' as const,
+};
+
+const floorPlanStyle = {
+  rasterOpacity: 1,
 };
 
 const locationPointStyle = {
@@ -79,6 +88,7 @@ function smoothPath(points: LngLat[]): LngLat[] {
 export default function LiveLocationMap({
   coordinates,
   trail,
+  floorPlan,
 }: LiveLocationMapProps) {
   const cameraRef = useRef<Mapbox.Camera>(null);
   const hasCenteredRef = useRef(false);
@@ -101,6 +111,23 @@ export default function LiveLocationMap({
     });
     hasCenteredRef.current = true;
   }, [mapReady, lat, lng]);
+
+  // Frames the floor plan when it appears, so it is large enough to read.
+  const floorPlanId = floorPlan?.id;
+  useEffect(() => {
+    if (!mapReady || !floorPlan) {
+      return;
+    }
+    const lngs = floorPlan.corners.map(corner => corner[0]);
+    const lats = floorPlan.corners.map(corner => corner[1]);
+    cameraRef.current?.fitBounds(
+      [Math.max(...lngs), Math.max(...lats)],
+      [Math.min(...lngs), Math.min(...lats)],
+      40,
+      FOLLOW_EASE_MS,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, floorPlanId]);
 
   const trailShape = useMemo<GeoJSON.Feature<GeoJSON.LineString>>(() => {
     const raw: LngLat[] = trail
@@ -161,14 +188,31 @@ export default function LiveLocationMap({
           }}
         />
 
+        {floorPlan && (
+          <ImageSource
+            key={floorPlan.id}
+            id="indoor-floor-plan"
+            url={floorPlan.url}
+            coordinates={floorPlan.corners}>
+            <RasterLayer id="indoor-floor-plan-layer" style={floorPlanStyle} />
+          </ImageSource>
+        )}
+
+        {/* Keyed by the floor plan, so the trail and marker are re-added on top of the plan. */}
         {trailShape.geometry.coordinates.length > 1 && (
-          <ShapeSource id="smell-walk-trail" shape={trailShape}>
+          <ShapeSource
+            key={`trail-${floorPlanId ?? 'none'}`}
+            id="smell-walk-trail"
+            shape={trailShape}>
             <LineLayer id="smell-walk-trail-line" style={trailLineStyle} />
           </ShapeSource>
         )}
 
         {locationShape && (
-          <ShapeSource id="user-location" shape={locationShape}>
+          <ShapeSource
+            key={`location-${floorPlanId ?? 'none'}`}
+            id="user-location"
+            shape={locationShape}>
             <CircleLayer id="user-point" style={locationPointStyle} />
           </ShapeSource>
         )}

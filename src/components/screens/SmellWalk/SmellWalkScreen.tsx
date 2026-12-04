@@ -81,6 +81,11 @@ import {
 import { exportSmellWalkZip } from '../../../services/sync/exportService';
 import FingerprintModal from '../../common/FingerprintModal';
 import LiveLocationMap from '../../common/LiveLocationMap';
+import { getBeaconReadings } from '../../../services/beacons/beaconScanner';
+import {
+  startIndoorAtlas,
+  stopIndoorAtlas,
+} from '../../../services/indoor/indoorAtlas';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -92,11 +97,20 @@ function isGpsFresh(location: LiveLocation | null): boolean {
   return location !== null && Date.now() - location.recordedAt <= GPS_STALE_MS;
 }
 
+function isBeaconPositionReady(): boolean {
+  return getBeaconReadings().length > 0;
+}
+
+function isPositionReady(location: LiveLocation | null): boolean {
+  return isGpsFresh(location) || isBeaconPositionReady();
+}
+
 export default function SmellWalkScreen() {
   const { characteristicValues, connectedDevice } = useBLE();
   const {
     location,
     trail,
+    floorPlan,
     isSmellWalkActive,
     startSmellWalk,
     stopSmellWalk,
@@ -105,10 +119,11 @@ export default function SmellWalkScreen() {
   } = useInfluxDB();
   const navigation = useNavigation<NavigationProp<{ Device: undefined }>>();
   const [mapVisible, setMapVisible] = useState(false);
+  const [screenFocused, setScreenFocused] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [showConnectionModal, setShowConnectionModal] = useState(false);
   const [showGpsModal, setShowGpsModal] = useState(false);
-  const [hasGps, setHasGps] = useState(false);
+  const [hasPosition, setHasPosition] = useState(false);
   const [gpsGraceOver, setGpsGraceOver] = useState(false);
   const [showFingerprintModal, setShowFingerprintModal] = useState(false);
   const [showSensorSheet, setShowSensorSheet] = useState(false);
@@ -127,12 +142,12 @@ export default function SmellWalkScreen() {
   const gpsPromptedRef = useRef(false);
 
   useEffect(() => {
-    setHasGps(isGpsFresh(location));
+    setHasPosition(isPositionReady(location));
   }, [location]);
 
   useEffect(() => {
     const checkId = setInterval(() => {
-      setHasGps(isGpsFresh(locationRef.current));
+      setHasPosition(isPositionReady(locationRef.current));
     }, GPS_CHECK_MS);
     const graceId = setTimeout(() => setGpsGraceOver(true), GPS_GRACE_MS);
 
@@ -147,7 +162,7 @@ export default function SmellWalkScreen() {
       return;
     }
 
-    if (hasGps) {
+    if (hasPosition) {
       gpsPromptedRef.current = false;
       setShowGpsModal(false);
       return;
@@ -157,7 +172,7 @@ export default function SmellWalkScreen() {
       gpsPromptedRef.current = true;
       setShowGpsModal(true);
     }
-  }, [gpsGraceOver, hasGps, showConnectionModal]);
+  }, [gpsGraceOver, hasPosition, showConnectionModal]);
 
   const handleResumeWalk = useCallback(
     async (interruptedWalkId: string) => {
@@ -181,7 +196,7 @@ export default function SmellWalkScreen() {
         return;
       }
 
-      if (!isGpsFresh(locationRef.current)) {
+      if (!isPositionReady(locationRef.current)) {
         setShowGpsModal(true);
         return;
       }
@@ -240,6 +255,32 @@ export default function SmellWalkScreen() {
 
     return () => clearInterval(id);
   }, [isSmellWalkActive, ingestReadings, connectedDevice?.name]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setScreenFocused(true);
+      return () => setScreenFocused(false);
+    }, []),
+  );
+
+  useEffect(() => {
+    if (!screenFocused && !isSmellWalkActive) {
+      stopIndoorAtlas();
+      return;
+    }
+    let cancelled = false;
+    ensureFullLocationAccess()
+      .then(access => {
+        if (!cancelled && access.granted) {
+          return startIndoorAtlas();
+        }
+        return false;
+      })
+      .catch(error => console.warn('IndoorAtlas did not start', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [screenFocused, isSmellWalkActive]);
 
   useFocusEffect(
     useCallback(() => {
@@ -478,7 +519,7 @@ export default function SmellWalkScreen() {
       return;
     }
 
-    if (!isGpsFresh(locationRef.current)) {
+    if (!isPositionReady(locationRef.current)) {
       setShowGpsModal(true);
       return;
     }
@@ -511,22 +552,28 @@ export default function SmellWalkScreen() {
     ? 'End walk'
     : !isConnected
     ? 'Connect first'
-    : !hasGps
-    ? 'Waiting for GPS'
+    : !hasPosition
+    ? 'Waiting for position'
     : 'Start walk';
 
   const startHint = isSmellWalkActive
     ? 'Asks to confirm, then stops recording and saves the walk'
     : !isConnected
     ? 'BRIAN e-Nose is not connected. Opens the device screen'
-    : !hasGps
-    ? 'GPS location is not available yet. Shows how to fix it'
+    : !hasPosition
+    ? 'No position yet: GPS outdoors, beacons indoors. Shows how to fix it'
     : 'Begins recording sensor data and your GPS trail';
 
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.mapPanel}>
-        {mapVisible && <LiveLocationMap coordinates={location} trail={trail} />}
+        {mapVisible && (
+          <LiveLocationMap
+            coordinates={location}
+            trail={trail}
+            floorPlan={floorPlan}
+          />
+        )}
 
         <View style={styles.topLeft}>
           <InlineRadar
@@ -565,7 +612,7 @@ export default function SmellWalkScreen() {
 
           <RoundAction
             tone={isSmellWalkActive ? 'danger' : 'primary'}
-            muted={!isSmellWalkActive && (!isConnected || !hasGps)}
+            muted={!isSmellWalkActive && (!isConnected || !hasPosition)}
             label={startLabel}
             accessibilityLabel={isSmellWalkActive ? 'End walk' : 'Start walk'}
             accessibilityHint={startHint}
@@ -797,9 +844,7 @@ export default function SmellWalkScreen() {
         <View style={styles.connectionModalBackdrop}>
           <View style={styles.connectionModalCard}>
             <View style={styles.connectionModalHeader}>
-              <Text style={styles.connectionModalTitle}>
-                GPS signal not available
-              </Text>
+              <Text style={styles.connectionModalTitle}>No position yet</Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Close GPS prompt"
@@ -809,9 +854,10 @@ export default function SmellWalkScreen() {
               </Pressable>
             </View>
             <Text style={styles.connectionModalText}>
-              Your location is not being recorded. Make sure location services
-              are turned on and you have a clear view of the sky. A walk can
-              only be started once GPS is working.
+              Your position is not being recorded. Outdoors, turn on location
+              services and make sure you have a clear view of the sky. Indoors,
+              the beacons must be in range. A walk can only be started once a
+              position is found.
             </Text>
             <Pressable
               accessibilityRole="button"
