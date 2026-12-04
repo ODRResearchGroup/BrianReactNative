@@ -176,8 +176,6 @@ export const BLEProvider = ({ children }: { children: React.ReactNode }) => {
     setConnectedDevice(null);
     setDevices([]);
 
-    requestPermissions();
-
     activeManager.stopDeviceScan();
     ambientScanRef.current = null;
     waitForPoweredOn(activeManager)
@@ -272,9 +270,18 @@ export const BLEProvider = ({ children }: { children: React.ReactNode }) => {
 
     try {
       const connected = await device.connect();
+      let mtuNegotiated = connected;
+      try {
+        mtuNegotiated = await connected.requestMTU(64);
+        console.log('BLE MTU negotiated:', mtuNegotiated.mtu);
+      } catch (error) {
+        console.warn(
+          'BLE MTU negotiation failed; sensor notifications will use the legacy format:',
+          error,
+        );
+      }
       const discovered =
-        await connected.discoverAllServicesAndCharacteristics();
-      await discovered.requestMTU(64);
+        await mtuNegotiated.discoverAllServicesAndCharacteristics();
 
       setConnectedDevice(discovered);
       console.log('Connected to', discovered.name || 'Unnamed Device');

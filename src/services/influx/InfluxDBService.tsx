@@ -6,7 +6,7 @@ import React, {
   useState,
   useCallback,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import Geolocation, { GeoPosition } from 'react-native-geolocation-service';
 
 import { eventEmitter } from '../../BLEUniversal';
@@ -342,84 +342,109 @@ export const InfluxDBProvider = ({
     let active = true;
 
     const startLocationWatch = async () => {
-      const access = await ensureFullLocationAccess();
-
-      if (!access.granted) {
-        console.warn(
-          `Full location access is required for smell walks (${access.reason})`,
-        );
-        return;
-      }
-
       if (!active) {
         return;
       }
 
-      Geolocation.getCurrentPosition(
-        (position: GeoPosition) => {
-          if (!active || latestLocationRef.current) {
-            return;
-          }
-          const seeded = toLiveLocation(position);
-          latestLocationRef.current = seeded;
-          setLocation(seeded);
-        },
-        error => {
-          console.warn('Initial location error:', error.message);
-        },
-        {
-          enableHighAccuracy: false,
-          maximumAge: 60000,
-          timeout: 10000,
-        },
-      );
+      try {
+        const access = await ensureFullLocationAccess();
 
-      watchId = Geolocation.watchPosition(
-        (position: GeoPosition) => {
-          const nextLocation = toLiveLocation(position);
+        if (!access.granted) {
+          console.warn(
+            `Full location access is required for smell walks (${access.reason})`,
+          );
+          return;
+        }
 
-          const previousLocation = latestLocationRef.current;
-          if (
-            previousLocation &&
-            previousLocation.recordedAt === nextLocation.recordedAt
-          ) {
-            return;
-          }
+        if (!active) {
+          return;
+        }
 
-          latestLocationRef.current = nextLocation;
-
-          if (!beaconsHeardRef.current && !currentIndoorFix(iaFixRef.current)) {
-            setLocation(nextLocation);
-            const accurateEnough =
-              nextLocation.accuracyM === null ||
-              nextLocation.accuracyM <= TRAIL_MAX_ACCURACY_M;
-            if (isSmellWalkActiveRef.current && accurateEnough) {
-              setTrail(previous => trailWithPoint(previous, nextLocation));
+        Geolocation.getCurrentPosition(
+          (position: GeoPosition) => {
+            if (!active || latestLocationRef.current) {
+              return;
             }
-          }
-        },
-        error => {
-          console.warn('Live location error:', error.message);
-        },
-        {
-          accuracy: { android: 'high', ios: 'best' },
-          enableHighAccuracy: true,
-          distanceFilter: 0,
-          interval: LOCATION_INTERVAL_MS,
-          fastestInterval: LOCATION_INTERVAL_MS,
-          forceRequestLocation: true,
-          showLocationDialog: true,
-          showsBackgroundLocationIndicator: true,
-        },
-      );
+            const seeded = toLiveLocation(position);
+            latestLocationRef.current = seeded;
+            setLocation(seeded);
+          },
+          error => {
+            console.warn('Initial location error:', error.message);
+          },
+          {
+            enableHighAccuracy: false,
+            maximumAge: 60000,
+            timeout: 10000,
+          },
+        );
+
+        watchId = Geolocation.watchPosition(
+          (position: GeoPosition) => {
+            const nextLocation = toLiveLocation(position);
+
+            const previousLocation = latestLocationRef.current;
+            if (
+              previousLocation &&
+              previousLocation.recordedAt === nextLocation.recordedAt
+            ) {
+              return;
+            }
+
+            latestLocationRef.current = nextLocation;
+
+            if (
+              !beaconsHeardRef.current &&
+              !currentIndoorFix(iaFixRef.current)
+            ) {
+              setLocation(nextLocation);
+              const accurateEnough =
+                nextLocation.accuracyM === null ||
+                nextLocation.accuracyM <= TRAIL_MAX_ACCURACY_M;
+
+              if (isSmellWalkActiveRef.current && accurateEnough) {
+                setTrail(previous => trailWithPoint(previous, nextLocation));
+              }
+            }
+          },
+          error => {
+            console.warn('Live location error:', error.message);
+          },
+          {
+            accuracy: { android: 'high', ios: 'best' },
+            enableHighAccuracy: true,
+            distanceFilter: 0,
+            interval: LOCATION_INTERVAL_MS,
+            fastestInterval: LOCATION_INTERVAL_MS,
+            forceRequestLocation: true,
+            showLocationDialog: true,
+            showsBackgroundLocationIndicator: true,
+          },
+        );
+      } catch (error) {
+        console.warn('Unable to start live location:', error);
+      }
     };
 
-    startLocationWatch().catch(error => {
-      console.warn('Unable to start live location:', error);
+    const restartLocationWatch = () => {
+      if (watchId !== null) {
+        Geolocation.clearWatch(watchId);
+        watchId = null;
+        Geolocation.stopObserving();
+      }
+      startLocationWatch();
+    };
+
+    startLocationWatch();
+    const appStateSubscription = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        restartLocationWatch();
+      }
     });
 
     return () => {
       active = false;
+      appStateSubscription.remove();
 
       if (watchId !== null) {
         Geolocation.clearWatch(watchId);
