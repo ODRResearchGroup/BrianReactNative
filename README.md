@@ -1,3 +1,5 @@
+> **Installing the app on an Android phone?** Follow the [Android install guide](docs/install-android.md) or [download the latest APK](https://github.com/ODRResearchGroup/BrianReactNative/releases/latest/download/app-release.apk).
+
 This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
 
 # Getting Started
