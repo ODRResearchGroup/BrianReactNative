@@ -18,7 +18,13 @@ export type SensorRecord = {
   latitude: number | null;
   longitude: number | null;
   accuracyM?: number | null;
-  positionSource?: 'gps' | 'beacons' | 'checkpoint' | 'none' | null;
+  positionSource?:
+    | 'gps'
+    | 'indooratlas'
+    | 'beacons'
+    | 'checkpoint'
+    | 'none'
+    | null;
   posXM?: number | null;
   posYM?: number | null;
   beaconRssiJson?: string | null;

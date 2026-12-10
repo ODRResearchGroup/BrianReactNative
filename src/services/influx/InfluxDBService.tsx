@@ -30,7 +30,6 @@ import {
 } from '../database/db';
 
 import { InfluxClient } from './client';
-import { InfluxPoint } from './types';
 import {
   clearActiveWalkId,
   getActiveWalkId,
@@ -45,7 +44,6 @@ import {
 import { ensureFullLocationAccess } from '../location/locationPermissions';
 import { DateTime } from 'luxon';
 import { getBeaconReadings } from '../beacons/beaconScanner';
-import type { BeaconReading } from '../indoor/positioning';
 import {
   IA_FIX_MAX_AGE_MS,
   onIndoorAtlasFix,
@@ -55,10 +53,10 @@ import {
   stopIndoorAtlas,
 } from '../indoor/indoorAtlas';
 import {
-  choosePosition,
-  environmentForSource,
-  type PositionSource,
-} from '../indoor/positionSource';
+  buildInfluxPoints,
+  buildSamplePosition,
+  currentIndoorFix,
+} from './walkSample';
 
 export type LiveLocation = {
   latitude: number;
@@ -93,7 +91,6 @@ const LOCATION_INTERVAL_MS = 500;
 const TRAIL_MIN_DISTANCE_M = 1;
 const TRAIL_MAX_ACCURACY_M = 30;
 const TRAIL_MAX_POINTS = 7200;
-const SMELL_WALK_MEASUREMENT = 'smell_walk_point';
 
 function distanceM(a: LiveLocation, b: LiveLocation): number {
   const R = 6371000;
@@ -132,10 +129,6 @@ function toLiveLocation(position: GeoPosition): LiveLocation {
   };
 }
 
-const VALID_SENSOR_KEYS = new Set<string>(
-  SENSOR_DEFINITIONS.map(sensor => sensor.key),
-);
-
 let influxClient: InfluxClient | null = null;
 
 function getInfluxClient(): InfluxClient {
@@ -144,121 +137,6 @@ function getInfluxClient(): InfluxClient {
   }
 
   return influxClient;
-}
-
-type SamplePosition = {
-  positionSource: PositionSource;
-  latitude: number | null;
-  longitude: number | null;
-  accuracyM: number | null;
-  posXM: number | null;
-  posYM: number | null;
-  beaconRssi: Record<string, number>;
-  beaconRssiJson: string | null;
-};
-
-function currentIndoorFix(
-  fix: { latitude: number; longitude: number; recordedAt: number } | null,
-): { latitude: number; longitude: number } | null {
-  if (!fix || Date.now() - fix.recordedAt > IA_FIX_MAX_AGE_MS) {
-    return null;
-  }
-  return { latitude: fix.latitude, longitude: fix.longitude };
-}
-
-function buildSamplePosition(
-  location: LiveLocation | null,
-  beacons: BeaconReading[],
-  indoorFix: { latitude: number; longitude: number } | null,
-): SamplePosition {
-  const beaconRssi: Record<string, number> = {};
-  beacons.forEach(beacon => {
-    beaconRssi[beacon.beaconId] = beacon.rssi;
-  });
-  const beaconRssiJson = beacons.length > 0 ? JSON.stringify(beaconRssi) : null;
-
-  const choice = choosePosition({
-    beaconsHeard: beacons.length > 0,
-    indoorFix,
-    gps: location
-      ? {
-          latitude: location.latitude,
-          longitude: location.longitude,
-          accuracyM: location.accuracyM,
-        }
-      : null,
-  });
-
-  return {
-    positionSource: choice.source,
-    latitude: choice.latitude,
-    longitude: choice.longitude,
-    accuracyM: choice.accuracyM,
-    posXM: null,
-    posYM: null,
-    beaconRssi,
-    beaconRssiJson,
-  };
-}
-
-function buildInfluxPoints(
-  walkId: string,
-  deviceName: string,
-  readings: Record<string, number>,
-  position: SamplePosition,
-  recordedAt: number,
-): InfluxPoint[] {
-  const tags: Record<string, string> = {
-    device_name: deviceName || 'unknown',
-    walk_id: walkId,
-    date: DateTime.fromMillis(recordedAt).toFormat('yyyy-MM-dd'),
-    environment: environmentForSource(position.positionSource),
-  };
-
-  const fields: Record<string, string | number | boolean> = {};
-
-  Object.entries(readings).forEach(([sensorKey, value]) => {
-    if (!VALID_SENSOR_KEYS.has(sensorKey)) {
-      return;
-    }
-
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-      return;
-    }
-
-    fields[sensorKey] = value;
-  });
-
-  if (Object.keys(fields).length === 0) {
-    return [];
-  }
-
-  if (position.latitude !== null && position.longitude !== null) {
-    fields.latitude = position.latitude;
-    fields.longitude = position.longitude;
-  }
-
-  if (position.accuracyM !== null) {
-    fields.accuracy_m = position.accuracyM;
-  }
-
-  if (position.posXM !== null && position.posYM !== null) {
-    fields.pos_x_m = position.posXM;
-    fields.pos_y_m = position.posYM;
-  }
-
-  Object.entries(position.beaconRssi).forEach(([beaconId, rssi]) => {
-    fields[`rssi_${beaconId}`] = rssi;
-  });
-
-  return [
-    {
-      measurement: SMELL_WALK_MEASUREMENT,
-      tags,
-      fields,
-      timestamp: recordedAt * 1_000_000,
-    },
-  ];
 }
 
 export const InfluxDBProvider = ({

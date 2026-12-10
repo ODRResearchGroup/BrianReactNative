@@ -1,4 +1,4 @@
-import type { PositionSource } from './positionSource';
+import { environmentForSource, type PositionSource } from './positionSource';
 
 export type SmellStation = {
   id: string;
@@ -50,7 +50,8 @@ export function nearestStation(
   stations: SmellStation[] = SMELL_STATIONS,
 ): StationMatch {
   const none: StationMatch = { station: null, distanceM: null, inRange: false };
-  if (place.positionSource !== 'beacons' && place.positionSource !== 'gps') {
+  const environment = environmentForSource(place.positionSource);
+  if (environment === 'unknown') {
     return none;
   }
   if (place.latitude === null || place.longitude === null) {
@@ -73,9 +74,7 @@ export function nearestStation(
     return none;
   }
   const radius =
-    place.positionSource === 'beacons'
-      ? INDOOR_MATCH_RADIUS_M
-      : OUTDOOR_MATCH_RADIUS_M;
+    environment === 'indoor' ? INDOOR_MATCH_RADIUS_M : OUTDOOR_MATCH_RADIUS_M;
   return {
     station: best.station,
     distanceM: best.distanceM,

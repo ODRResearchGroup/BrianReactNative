@@ -5,7 +5,10 @@ import { zip } from 'react-native-zip-archive';
 import Share from 'react-native-share';
 import { DateTime } from 'luxon';
 import { nearestStation } from '../indoor/stations';
-import type { PositionSource } from '../indoor/positionSource';
+import {
+  environmentForSource,
+  type PositionSource,
+} from '../indoor/positionSource';
 import {
   listAnnotationsByWalkId,
   listAllSensorRecords,
@@ -99,14 +102,6 @@ export async function exportAllData(): Promise<void> {
     saveToFiles: true,
     failOnCancel: false,
   });
-}
-
-function environmentForSource(source: string): string {
-  return source === 'beacons'
-    ? 'indoor'
-    : source === 'gps'
-    ? 'outdoor'
-    : 'unknown';
 }
 
 type PlaceInput = {
