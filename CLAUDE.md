@@ -61,6 +61,7 @@ src/
   BLEUniversal.tsx              BLE provider: scan, connect, subscribe, float32 decode; exports eventEmitter
   sensors.ts                    sensor registry: gas and environmental channels, UUIDs, units, board status
   sensorRecords.ts              converts stored sensor_records rows to SavedFingerprintData
+  influxdb.ts                   direct InfluxDB line-protocol client; not imported by the app (see gotchas)
   types/events.ts               event types; exports `emitter`, a second mitt instance (see gotchas)
   types/fingerprintTypes.ts     SensorReadings and SavedFingerprintData
   hooks/                        useLiveLocation, usePressAnimation, useNotice
