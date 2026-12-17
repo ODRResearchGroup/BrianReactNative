@@ -22,11 +22,13 @@ export default function FingerprintEditView({
   recordId,
   onBack,
   onSaved,
+  onDelete,
   notify,
 }: {
   recordId: string;
   onBack: () => void;
   onSaved: () => Promise<void>;
+  onDelete: () => void;
   notify: (message: string, tone?: NoticeTone) => void;
 }) {
   const [record, setRecord] = useState<SensorRecord | null>(null);
@@ -155,6 +157,7 @@ export default function FingerprintEditView({
         },
         onNoteChange: setNote,
         onSave: handleSave,
+        onDelete,
       }}
     />
   );

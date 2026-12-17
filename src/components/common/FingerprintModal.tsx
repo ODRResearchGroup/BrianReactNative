@@ -612,10 +612,6 @@ export default function FingerprintModal({
 
         ...readingsToRecordFields(r),
         ...EMPTY_DELTA_FIELDS,
-
-        influxStatus: 'pending',
-        influxSyncedAt: null,
-        influxLastError: null,
       });
 
       let photoMedia: BrianMedia | null = null;
@@ -699,6 +695,7 @@ export default function FingerprintModal({
           fingerprint.deviceId ??
           fingerprint.source,
         smellWalkId: walkId ?? undefined,
+        sensorRecordId: id,
         annotationIndex: 1,
         media,
         localMedia,

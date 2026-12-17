@@ -21,7 +21,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BLEProvider } from './BLEUniversal';
 import { BaselineProvider } from './components/common/BaselineContext';
 import SmellWalkScreen from './components/screens/SmellWalk/SmellWalkScreen';
-import { InfluxDBProvider } from './services/influx/InfluxDBService';
+import { WalkRecordingProvider } from './services/walk/WalkRecordingService';
 import { runSyncWorker } from './services/sync/syncWorker';
 import { checkAndPromptForAppUpdate } from './services/updates/appUpdater';
 import Mapbox from '@rnmapbox/maps';
@@ -138,7 +138,7 @@ export default function App() {
   }
 
   return (
-    <InfluxDBProvider>
+    <WalkRecordingProvider>
       <BLEProvider>
         <BaselineProvider>
           <GestureHandlerRootView style={styles.root}>
@@ -185,7 +185,7 @@ export default function App() {
           </GestureHandlerRootView>
         </BaselineProvider>
       </BLEProvider>
-    </InfluxDBProvider>
+    </WalkRecordingProvider>
   );
 }
 

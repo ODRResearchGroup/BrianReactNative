@@ -1,107 +1,101 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Check, ChevronRight } from 'lucide-react-native';
+import { ChevronRight } from 'lucide-react-native';
 import type { SensorRecord } from '../../../../services/database/db';
 import RecordRadar from '../../../common/RecordRadar';
 import { capturedLabel } from '../../../common/utils';
-import { COLORS } from '../../../../consts';
+import { COLORS, LONG_PRESS_MS } from '../../../../consts';
+import { useRowPress } from '../../../../hooks/useRowPress';
+import { CARD_RADIUS, SELECTED_CARD_STYLE } from '../consts';
+import SelectCircle from './SelectCircle';
+import SwipeToDelete from './SwipeToDelete';
 
 type Props = {
   record: SensorRecord;
-  variant?: 'card' | 'plain';
   selectMode?: boolean;
   selected?: boolean;
-  onPress: () => void;
+  onPress: (recordId: string) => void;
+  onLongPress?: (recordId: string) => void;
+  onDelete?: (recordId: string) => void;
 };
 
-export default function FingerprintRow({
+export default memo(function FingerprintRow({
   record,
-  variant = 'card',
   selectMode = false,
   selected = false,
   onPress,
+  onLongPress,
+  onDelete,
 }: Props) {
+  const { id } = record;
   const title = record.title || 'Untitled';
-  const plain = variant === 'plain';
+  const canSwipe = !selectMode && !!onDelete;
+  const canHold = !selectMode && !!onLongPress;
+  const press = useRowPress(
+    () => onPress(id),
+    () => onLongPress?.(id),
+  );
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.7}
-      onPress={onPress}
-      style={[
-        plain ? styles.plain : styles.card,
-        selected && (plain ? styles.plainSelected : styles.cardSelected),
-      ]}
-      accessibilityRole="button"
-      accessibilityLabel={`${title}, ${capturedLabel(record.recordedAt)}`}
-      accessibilityState={{ selected: selectMode && selected }}>
-      <View style={styles.row}>
-        {selectMode && (
-          <View
-            style={[styles.check, selected && styles.checkOn]}
-            accessible={false}>
-            {selected && <Check size={14} color={COLORS.white} />}
-          </View>
-        )}
+    <SwipeToDelete onDelete={canSwipe ? () => onDelete?.(id) : undefined}>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        onPressIn={press.onPressIn}
+        onPress={press.onPress}
+        onLongPress={canHold ? press.onLongPress : undefined}
+        delayLongPress={LONG_PRESS_MS}
+        style={[styles.card, selected && SELECTED_CARD_STYLE]}
+        accessibilityRole="button"
+        accessibilityLabel={`${title}, ${capturedLabel(record.recordedAt)}`}
+        accessibilityState={{ selected: selectMode && selected }}
+        accessibilityActions={[
+          ...(canSwipe ? [{ name: 'delete', label: `Delete ${title}` }] : []),
+          ...(canHold ? [{ name: 'select', label: 'Select' }] : []),
+        ]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'delete') {
+            onDelete?.(id);
+          } else if (nativeEvent.actionName === 'select') {
+            onLongPress?.(id);
+          }
+        }}>
+        <View style={styles.row}>
+          {selectMode && <SelectCircle selected={selected} />}
 
-        <RecordRadar record={record} size={44} />
+          <RecordRadar record={record} size={44} />
 
-        <View style={styles.text}>
-          <Text style={styles.title} numberOfLines={1}>
-            {title}
-          </Text>
-          <Text style={styles.sub}>{capturedLabel(record.recordedAt)}</Text>
-          {!!record.description && (
-            <Text style={styles.note} numberOfLines={1}>
-              {record.description}
+          <View style={styles.text}>
+            <Text style={styles.title} numberOfLines={1}>
+              {title}
             </Text>
+            <Text style={styles.sub}>{capturedLabel(record.recordedAt)}</Text>
+            {!!record.description && (
+              <Text style={styles.note} numberOfLines={1}>
+                {record.description}
+              </Text>
+            )}
+          </View>
+
+          {!selectMode && (
+            <View accessible={false}>
+              <ChevronRight size={18} color={COLORS.muted} />
+            </View>
           )}
         </View>
-
-        {!selectMode && (
-          <View accessible={false}>
-            <ChevronRight size={18} color={COLORS.muted} />
-          </View>
-        )}
-      </View>
-    </TouchableOpacity>
+      </TouchableOpacity>
+    </SwipeToDelete>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: 22,
+    borderRadius: CARD_RADIUS,
     padding: 14,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  cardSelected: {
-    borderColor: COLORS.green,
-    backgroundColor: COLORS.greenTint,
-  },
-  plain: {
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.border,
-  },
-  plainSelected: {
-    backgroundColor: COLORS.greenTint,
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    marginHorizontal: -12,
-  },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  check: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: COLORS.wave,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkOn: { backgroundColor: COLORS.green, borderColor: COLORS.green },
   text: { flex: 1, minWidth: 0, gap: 2 },
   title: { fontSize: 16, fontWeight: '600', color: COLORS.ink },
   sub: { fontSize: 13, color: COLORS.muted },

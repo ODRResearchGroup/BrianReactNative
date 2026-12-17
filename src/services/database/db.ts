@@ -48,9 +48,6 @@ export type SensorRecord = {
   deltaNo2: number | null;
   syncStatus: 'pending' | 'synced' | 'failed';
   syncedAt: number | null;
-  influxStatus: 'pending' | 'synced' | 'failed';
-  influxSyncedAt: number | null;
-  influxLastError: string | null;
 };
 
 export type CaptureRow = {
@@ -97,9 +94,9 @@ export type AnnotationRow = {
 
 export type SyncQueueRow = {
   id: string;
-  entityType: 'sensor_record' | 'capture' | 'annotation';
+  entityType: 'sensor_record' | 'capture' | 'annotation' | 'walk';
   entityId: string;
-  operation: 'create' | 'update';
+  operation: 'create' | 'update' | 'delete';
   payloadJson: string;
   createdAt: number;
   attempts: number;
@@ -671,58 +668,6 @@ export async function listSensorRecordsByWalkId(
   return rows;
 }
 
-export async function listPendingInfluxSensorRecords(
-  limit = 50,
-): Promise<SensorRecord[]> {
-  const db = await getDb();
-
-  const [res] = await db.executeSql(
-    `SELECT *
-     FROM sensor_records
-     WHERE record_type = 'walk_sample'
-       AND influx_status != 'synced'
-     ORDER BY recordedAt ASC
-     LIMIT ?;`,
-    [limit],
-  );
-
-  const rows: SensorRecord[] = [];
-
-  for (let i = 0; i < res.rows.length; i++) {
-    rows.push(mapSensorRecord(res.rows.item(i)));
-  }
-
-  return rows;
-}
-
-export async function markSensorRecordInfluxSynced(id: string): Promise<void> {
-  const db = await getDb();
-
-  await db.executeSql(
-    `UPDATE sensor_records
-     SET influx_status = 'synced',
-         influx_synced_at = ?,
-         influx_last_error = NULL
-     WHERE id = ?;`,
-    [Date.now(), id],
-  );
-}
-
-export async function markSensorRecordInfluxFailed(
-  id: string,
-  error?: string,
-): Promise<void> {
-  const db = await getDb();
-
-  await db.executeSql(
-    `UPDATE sensor_records
-     SET influx_status = 'failed',
-         influx_last_error = ?
-     WHERE id = ?;`,
-    [error ?? null, id],
-  );
-}
-
 export async function listFingerprintsByWalkId(
   walkId: string,
 ): Promise<SensorRecord[]> {
@@ -794,6 +739,10 @@ export async function deleteSensorRecords(ids: string[]): Promise<void> {
   const placeholders = ids.map(() => '?').join(',');
   await db.executeSql(
     `DELETE FROM sensor_records WHERE id IN (${placeholders});`,
+    ids,
+  );
+  await db.executeSql(
+    `DELETE FROM annotations WHERE sensor_record_id IN (${placeholders});`,
     ids,
   );
   await db.executeSql(
@@ -869,15 +818,6 @@ function mapSensorRecord(r: any): SensorRecord {
     deltaNo2: r.delta_no2 ?? null,
     syncStatus: r.sync_status,
     syncedAt: r.synced_at ?? null,
-    influxStatus:
-      r.influx_status === 'synced'
-        ? 'synced'
-        : r.influx_status === 'failed'
-        ? 'failed'
-        : 'pending',
-
-    influxSyncedAt: r.influx_synced_at ?? null,
-    influxLastError: r.influx_last_error ?? null,
   };
 }
 
@@ -1383,6 +1323,55 @@ export async function markSyncFailure(
     'UPDATE sync_queue SET attempts = attempts + 1, last_error = ? WHERE id = ?;',
     [error, id],
   );
+}
+
+export async function removeQueuedSync(
+  entries: { entityType: SyncQueueRow['entityType']; entityId: string }[],
+): Promise<void> {
+  if (entries.length === 0) {
+    return;
+  }
+  const db = await getDb();
+  await db.executeSql('BEGIN TRANSACTION;');
+  try {
+    for (const entry of entries) {
+      await db.executeSql(
+        'DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ?;',
+        [entry.entityType, entry.entityId],
+      );
+    }
+    await db.executeSql('COMMIT;');
+  } catch (error) {
+    await db.executeSql('ROLLBACK;');
+    throw error;
+  }
+}
+
+export async function deleteWalkLocal(walkId: string): Promise<void> {
+  const db = await getDb();
+  await db.executeSql('BEGIN TRANSACTION;');
+  try {
+    await db.executeSql(
+      `DELETE FROM annotations
+       WHERE walk_id = ?
+          OR sensor_record_id IN (SELECT id FROM sensor_records WHERE walk_id = ?);`,
+      [walkId, walkId],
+    );
+    await db.executeSql(
+      `DELETE FROM captures
+       WHERE walk_id = ?
+          OR sensor_record_id IN (SELECT id FROM sensor_records WHERE walk_id = ?);`,
+      [walkId, walkId],
+    );
+    await db.executeSql('DELETE FROM sensor_records WHERE walk_id = ?;', [
+      walkId,
+    ]);
+    await db.executeSql('DELETE FROM walks WHERE id = ?;', [walkId]);
+    await db.executeSql('COMMIT;');
+  } catch (error) {
+    await db.executeSql('ROLLBACK;');
+    throw error;
+  }
 }
 
 export async function listPendingAudioCaptures(): Promise<CaptureRow[]> {

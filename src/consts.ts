@@ -36,6 +36,7 @@ export const LOCATION_POINT_STYLE = {
 export const NAME_MAX_LENGTH = 80;
 export const NOTE_MAX_LENGTH = 1000;
 export const NOTICE_MS = 2600;
+export const LONG_PRESS_MS = 300;
 
 export const CHANNEL_COLORS = [
   '#1f5c3f',

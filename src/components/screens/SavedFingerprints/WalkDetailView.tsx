@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import {
-  deleteSensorRecords,
   listSensorRecordsByWalkId,
   updateWalkName,
 } from '../../../services/database/db';
@@ -27,6 +26,7 @@ import WalkHistoryMap from './components/WalkHistoryMap';
 import type { LatLng } from './types';
 import {
   plural,
+  toggleId,
   walkDisplayName,
   walkDurationLabel,
   walkStatusLabel,
@@ -39,6 +39,8 @@ export default function WalkDetailView({
   fingerprints,
   onBack,
   onOpenFingerprint,
+  onDeleteWalk,
+  onDeleteFingerprints,
   onChanged,
   notify,
 }: {
@@ -46,6 +48,8 @@ export default function WalkDetailView({
   fingerprints: SensorRecord[];
   onBack: () => void;
   onOpenFingerprint: (recordId: string) => void;
+  onDeleteWalk: () => void;
+  onDeleteFingerprints: (ids: string[]) => Promise<boolean>;
   onChanged: () => Promise<void>;
   notify: (message: string, tone?: NoticeTone) => void;
 }) {
@@ -88,20 +92,21 @@ export default function WalkDetailView({
     walk.deviceName ??
     (walk.deviceId !== 'unknown' ? walk.deviceId : 'Unknown');
 
-  const toggleSelected = (id: string) => {
-    setSelectedIds(prev =>
-      prev.includes(id) ? prev.filter(k => k !== id) : [...prev, id],
-    );
-  };
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds(prev => toggleId(prev, id));
+  }, []);
 
-  const handleFingerprintPress = (id: string) => {
-    if (isSelectMode) {
-      toggleSelected(id);
-      return;
-    }
-    setFocusedId(null);
-    onOpenFingerprint(id);
-  };
+  const handleFingerprintPress = useCallback(
+    (id: string) => {
+      if (isSelectMode) {
+        toggleSelected(id);
+        return;
+      }
+      setFocusedId(null);
+      onOpenFingerprint(id);
+    },
+    [isSelectMode, toggleSelected, onOpenFingerprint],
+  );
 
   const handleMapMarkerPress = (record: SensorRecord) => {
     if (isSelectMode) {
@@ -128,34 +133,12 @@ export default function WalkDetailView({
     setSelectedIds([]);
   };
 
-  const handleDelete = () => {
-    Alert.alert(
-      'Delete fingerprints',
-      `Delete ${plural(
-        selectedIds.length,
-        'fingerprint',
-      )}? This cannot be undone.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            const count = selectedIds.length;
-            try {
-              await deleteSensorRecords(selectedIds);
-              setSelectedIds([]);
-              setIsSelectMode(false);
-              await onChanged();
-              notify(`Deleted ${plural(count, 'fingerprint')}`);
-            } catch (error) {
-              console.warn('Delete failed', error);
-              notify('Could not delete the fingerprints', 'error');
-            }
-          },
-        },
-      ],
-    );
+  const handleDeleteSelected = async () => {
+    const deleted = await onDeleteFingerprints(selectedIds);
+    if (deleted) {
+      setSelectedIds([]);
+      setIsSelectMode(false);
+    }
   };
 
   const runExport = async (exportFn: (walkId: string) => Promise<string>) => {
@@ -180,6 +163,17 @@ export default function WalkDetailView({
       },
     ]);
   };
+
+  const startSelecting = useCallback((id: string) => {
+    setFocusedId(null);
+    setIsSelectMode(true);
+    setSelectedIds([id]);
+  }, []);
+
+  const deleteFingerprint = useCallback(
+    (id: string) => onDeleteFingerprints([id]),
+    [onDeleteFingerprints],
+  );
 
   if (showComparison) {
     const selectedItems = fingerprints
@@ -210,14 +204,19 @@ export default function WalkDetailView({
             onMapPress={() => setFocusedId(null)}
           />
         }
-        heading={plural(fingerprints.length, 'fingerprint')}
+        heading={
+          isSelectMode
+            ? `${selectedIds.length} selected`
+            : plural(fingerprints.length, 'fingerprint')
+        }
         subheading={[walkTimeLabel(walk), duration].filter(Boolean).join(' · ')}
         footer={
           isSelectMode ? (
             <SelectionFooter
-              selectedCount={selectedIds.length}
+              walkCount={0}
+              fingerprintCount={selectedIds.length}
               onAnalyse={() => setShowComparison(true)}
-              onDelete={handleDelete}
+              onDelete={handleDeleteSelected}
             />
           ) : undefined
         }>
@@ -228,7 +227,7 @@ export default function WalkDetailView({
           <DetailRow label="Sensor samples" value={String(walk.sampleCount)} />
         </View>
 
-        <View>
+        <View style={styles.section}>
           <SectionHeader
             title="Fingerprints"
             count={fingerprints.length}
@@ -254,22 +253,30 @@ export default function WalkDetailView({
           {fingerprints.map(record => (
             <FingerprintRow
               key={record.id}
-              variant="plain"
               record={record}
               selectMode={isSelectMode}
               selected={selectedIds.includes(record.id)}
-              onPress={() => handleFingerprintPress(record.id)}
+              onPress={handleFingerprintPress}
+              onLongPress={isSelectMode ? undefined : startSelecting}
+              onDelete={isSelectMode ? undefined : deleteFingerprint}
             />
           ))}
         </View>
 
-        <PillButton
-          label={exporting ? 'Exporting…' : 'Export walk'}
-          onPress={handleExport}
-          disabled={exporting}
-          fullWidth
-        />
-        {/* TODO: walk delete. It must remove the walk's sensor samples, fingerprints, captures, annotations, media folder and walks row together. */}
+        <View style={styles.pillButtonContainer}>
+          <PillButton
+            label={exporting ? 'Exporting…' : 'Export walk'}
+            onPress={handleExport}
+            disabled={exporting}
+            fullWidth
+          />
+          <PillButton
+            label="Delete walk"
+            onPress={onDeleteWalk}
+            destructive
+            fullWidth
+          />
+        </View>
       </MapDrawerScreen>
 
       <RenameWalkSheet
@@ -289,5 +296,10 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: COLORS.muted,
     paddingVertical: 16,
+  },
+  section: { gap: 12 },
+  pillButtonContainer: {
+    display: 'flex',
+    gap: 8,
   },
 });

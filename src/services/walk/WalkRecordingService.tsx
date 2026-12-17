@@ -22,6 +22,7 @@ import { BLEDataUpdated, SensorEvent } from '../../types/events';
 
 import {
   completeWalk,
+  enqueueSync,
   insertSensorRecord,
   interruptActiveWalks,
   reactivateWalk,
@@ -29,8 +30,7 @@ import {
   upsertWalk,
 } from '../database/db';
 
-import { InfluxClient } from './client';
-import { InfluxPoint } from './types';
+import { runSyncWorker } from '../sync/syncWorker';
 import {
   clearActiveWalkId,
   getActiveWalkId,
@@ -67,7 +67,7 @@ export type LiveLocation = {
   recordedAt: number;
 };
 
-type InfluxDBContextType = {
+type WalkRecordingContextType = {
   isConnected: boolean;
   location: LiveLocation | null;
   trail: LiveLocation[];
@@ -85,15 +85,14 @@ type InfluxDBContextType = {
   ) => void;
 };
 
-const InfluxDBContext = createContext<InfluxDBContextType | undefined>(
-  undefined,
-);
+const WalkRecordingContext = createContext<
+  WalkRecordingContextType | undefined
+>(undefined);
 
 const LOCATION_INTERVAL_MS = 500;
 const TRAIL_MIN_DISTANCE_M = 1;
 const TRAIL_MAX_ACCURACY_M = 30;
 const TRAIL_MAX_POINTS = 7200;
-const SMELL_WALK_MEASUREMENT = 'smell_walk_point';
 
 function distanceM(a: LiveLocation, b: LiveLocation): number {
   const R = 6371000;
@@ -108,7 +107,6 @@ function distanceM(a: LiveLocation, b: LiveLocation): number {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-// Adds a point to the walk trail, skipping points that barely move.
 function trailWithPoint(
   previous: LiveLocation[],
   next: LiveLocation,
@@ -130,20 +128,6 @@ function toLiveLocation(position: GeoPosition): LiveLocation {
     accuracyM: position.coords.accuracy ?? null,
     recordedAt: position.timestamp,
   };
-}
-
-const VALID_SENSOR_KEYS = new Set<string>(
-  SENSOR_DEFINITIONS.map(sensor => sensor.key),
-);
-
-let influxClient: InfluxClient | null = null;
-
-function getInfluxClient(): InfluxClient {
-  if (!influxClient) {
-    influxClient = new InfluxClient();
-  }
-
-  return influxClient;
 }
 
 type SamplePosition = {
@@ -201,67 +185,7 @@ function buildSamplePosition(
   };
 }
 
-function buildInfluxPoints(
-  walkId: string,
-  deviceName: string,
-  readings: Record<string, number>,
-  position: SamplePosition,
-  recordedAt: number,
-): InfluxPoint[] {
-  const tags: Record<string, string> = {
-    device_name: deviceName || 'unknown',
-    walk_id: walkId,
-    date: DateTime.fromMillis(recordedAt).toFormat('yyyy-MM-dd'),
-    environment: environmentForSource(position.positionSource),
-  };
-
-  const fields: Record<string, string | number | boolean> = {};
-
-  Object.entries(readings).forEach(([sensorKey, value]) => {
-    if (!VALID_SENSOR_KEYS.has(sensorKey)) {
-      return;
-    }
-
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-      return;
-    }
-
-    fields[sensorKey] = value;
-  });
-
-  if (Object.keys(fields).length === 0) {
-    return [];
-  }
-
-  if (position.latitude !== null && position.longitude !== null) {
-    fields.latitude = position.latitude;
-    fields.longitude = position.longitude;
-  }
-
-  if (position.accuracyM !== null) {
-    fields.accuracy_m = position.accuracyM;
-  }
-
-  if (position.posXM !== null && position.posYM !== null) {
-    fields.pos_x_m = position.posXM;
-    fields.pos_y_m = position.posYM;
-  }
-
-  Object.entries(position.beaconRssi).forEach(([beaconId, rssi]) => {
-    fields[`rssi_${beaconId}`] = rssi;
-  });
-
-  return [
-    {
-      measurement: SMELL_WALK_MEASUREMENT,
-      tags,
-      fields,
-      timestamp: recordedAt * 1_000_000,
-    },
-  ];
-}
-
-export const InfluxDBProvider = ({
+export const WalkRecordingProvider = ({
   children,
 }: {
   children: React.ReactNode;
@@ -488,8 +412,9 @@ export const InfluxDBProvider = ({
     const deviceName = walkDeviceNameRef.current || 'unknown';
 
     try {
+      const sampleId = `${currentWalkId}-${recordedAt}`;
       await insertSensorRecord({
-        id: `${currentWalkId}-${recordedAt}`,
+        id: sampleId,
         title: currentWalkId,
         description: deviceId,
         walkId: currentWalkId,
@@ -530,42 +455,22 @@ export const InfluxDBProvider = ({
         deltaH2s: null,
         deltaEtoh: null,
         deltaNo2: null,
-
-        influxStatus: 'pending',
-        influxSyncedAt: null,
-        influxLastError: null,
       });
 
       console.log(`Stored smell walk sample ${currentWalkId}`);
 
-      try {
-        const points = buildInfluxPoints(
-          currentWalkId,
+      await enqueueSync({
+        id: `sensor_record-${sampleId}`,
+        entityType: 'sensor_record',
+        entityId: sampleId,
+        operation: 'create',
+        payloadJson: JSON.stringify({
           deviceName,
-          readings,
-          position,
-          recordedAt,
-        );
-
-        if (points.length > 0) {
-          await Promise.all(
-            points.map(point => getInfluxClient().writeTimeseriesPoint(point)),
-          );
-
-          console.log(
-            `Uploaded smell walk points for ${currentWalkId} to InfluxDB`,
-          );
-        } else {
-          console.warn(
-            `Skipping InfluxDB write for ${currentWalkId}: no valid sensor readings`,
-          );
-        }
-      } catch (influxError) {
-        console.error(
-          `Failed to upload smell walk sample ${currentWalkId} to InfluxDB:`,
-          influxError,
-        );
-      }
+          environment: environmentForSource(position.positionSource),
+        }),
+        createdAt: recordedAt,
+      });
+      runSyncWorker().catch(() => {});
     } catch (error) {
       walkReadingsRef.current = {
         ...readings,
@@ -713,7 +618,6 @@ export const InfluxDBProvider = ({
         return;
       }
 
-      // IndoorAtlas gives the indoor position while a walk runs.
       startIndoorAtlas().catch(error =>
         console.warn('IndoorAtlas did not start', error),
       );
@@ -769,8 +673,6 @@ export const InfluxDBProvider = ({
       isSmellWalkActiveRef.current = true;
 
       setWalkId(nextWalkId);
-      // The trail starts at the position the walk starts from. Older fixes are not used,
-      // so the line does not jump in from where the user was before.
       const indoorStart = currentIndoorFix(iaFixRef.current);
       const gpsStart = latestLocationRef.current;
       const startFix: LiveLocation | null = indoorStart
@@ -970,7 +872,7 @@ export const InfluxDBProvider = ({
   }, [applyReadings]);
 
   return (
-    <InfluxDBContext.Provider
+    <WalkRecordingContext.Provider
       value={{
         isConnected: true,
         location,
@@ -983,15 +885,17 @@ export const InfluxDBProvider = ({
         ingestReadings,
       }}>
       {children}
-    </InfluxDBContext.Provider>
+    </WalkRecordingContext.Provider>
   );
 };
 
-export const useInfluxDB = () => {
-  const context = useContext(InfluxDBContext);
+export const useWalkRecording = () => {
+  const context = useContext(WalkRecordingContext);
 
   if (!context) {
-    throw new Error('useInfluxDB must be used inside an InfluxDBProvider');
+    throw new Error(
+      'useWalkRecording must be used inside an WalkRecordingProvider',
+    );
   }
 
   return context;

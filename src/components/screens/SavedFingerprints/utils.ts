@@ -37,6 +37,50 @@ export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+export function toggleId(ids: string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter(k => k !== id) : [...ids, id];
+}
+
+export function countLabel(walkCount: number, fingerprintCount: number) {
+  const parts = [
+    walkCount > 0 ? plural(walkCount, 'walk') : null,
+    fingerprintCount > 0 ? plural(fingerprintCount, 'fingerprint') : null,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(' and ') : null;
+}
+
+export function selectionSummary(
+  walkCount: number,
+  fingerprintCount: number,
+): string {
+  const label = countLabel(walkCount, fingerprintCount);
+  return label ? `${label} selected` : 'Nothing selected';
+}
+
+export function deleteSelectionMessage(
+  walkCount: number,
+  walkFingerprintCount: number,
+  fingerprintCount: number,
+): string {
+  if (walkCount === 0) {
+    return 'This cannot be undone.';
+  }
+  const walkPart = [
+    plural(walkCount, 'walk'),
+    'with',
+    walkFingerprintCount > 0
+      ? `${plural(walkFingerprintCount, 'fingerprint')},`
+      : null,
+    'sensor samples, photos and audio',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const fingerprintPart =
+    fingerprintCount > 0 ? plural(fingerprintCount, 'fingerprint') : null;
+  const details = [walkPart, fingerprintPart].filter(Boolean).join('; ');
+  return `This deletes ${details}. This cannot be undone.`;
+}
+
 export function walkDisplayName(walk: WalkSummary): string {
   if (walk.name) {
     return walk.name;

@@ -27,7 +27,7 @@ import Svg, { Path, Line, Rect } from 'react-native-svg';
 import { useBLE } from '../../../BLEUniversal';
 import { BatteryIndicator, BatteryLifetime } from '../../common/BatteryStatus';
 import CustomRadarChart, { radarSeries } from '../../common/CustomRadarChart';
-import { useInfluxDB } from '../../../services/influx/InfluxDBService';
+import { useWalkRecording } from '../../../services/walk/WalkRecordingService';
 import {
   GAS_SENSOR_DEFINITIONS,
   GasSensorKey,
@@ -90,7 +90,7 @@ const LiveRadar = memo(function LiveRadar({
 
 export default function FingerprintLiveDataScreen() {
   const { characteristicValues, connectedDevice } = useBLE();
-  const { walkId } = useInfluxDB();
+  const { walkId } = useWalkRecording();
   const navigation = useNavigation<NavigationProp<{ Device: undefined }>>();
   const [isConnected, setIsConnected] = useState(false);
 

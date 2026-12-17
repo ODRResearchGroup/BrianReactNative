@@ -57,3 +57,13 @@ export const END_POINT_STYLE = {
   circleStrokeWidth: 2,
   circleStrokeColor: COLORS.white,
 };
+
+export const SWIPE_DELETE_THRESHOLD = 96;
+export const SWIPE_MAX_DRAG = 120;
+export const SWIPE_START_DISTANCE = 12;
+
+export const CARD_RADIUS = 22;
+export const SELECTED_CARD_STYLE = {
+  borderColor: COLORS.green,
+  backgroundColor: COLORS.greenTint,
+};

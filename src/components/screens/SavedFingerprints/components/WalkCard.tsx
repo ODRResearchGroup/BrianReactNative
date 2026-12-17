@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ChevronRight, Footprints } from 'lucide-react-native';
 import type { WalkSummary } from '../../../../services/database/db';
-import { COLORS } from '../../../../consts';
+import { COLORS, LONG_PRESS_MS } from '../../../../consts';
+import { useRowPress } from '../../../../hooks/useRowPress';
+import { CARD_RADIUS, SELECTED_CARD_STYLE } from '../consts';
+import SelectCircle from './SelectCircle';
+import SwipeToDelete from './SwipeToDelete';
 import {
   plural,
   walkDisplayName,
@@ -11,68 +15,97 @@ import {
   walkTimeLabel,
 } from '../utils';
 
-export default function WalkCard({
+export default memo(function WalkCard({
   walk,
   fingerprintLabel,
+  selectMode = false,
+  selected = false,
   onPress,
-  dimmed = false,
+  onLongPress,
+  onDelete,
 }: {
   walk: WalkSummary;
   fingerprintLabel: string;
-  onPress?: () => void;
-  dimmed?: boolean;
+  selectMode?: boolean;
+  selected?: boolean;
+  onPress: (walkId: string) => void;
+  onLongPress?: (walkId: string) => void;
+  onDelete?: (walkId: string) => void;
 }) {
+  const { id } = walk;
   const name = walkDisplayName(walk);
   const status = walkStatusLabel(walk);
   const duration = walkDurationLabel(walk);
   const meta = [walkTimeLabel(walk), duration].filter(Boolean).join(' · ');
+  const canSwipe = !selectMode && !!onDelete;
+  const canHold = !selectMode && !!onLongPress;
+  const press = useRowPress(
+    () => onPress(id),
+    () => onLongPress?.(id),
+  );
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.7}
-      onPress={onPress}
-      disabled={!onPress}
-      style={[styles.card, dimmed && styles.dimmed]}
-      accessibilityRole="button"
-      accessibilityLabel={`Open walk ${name}`}>
-      <View style={styles.header}>
-        <View style={styles.iconBox}>
-          <Footprints size={20} color={COLORS.green} />
-        </View>
-        <View style={styles.titleBox}>
-          <Text style={styles.name} numberOfLines={1}>
-            {name}
-          </Text>
-          <Text style={styles.meta} numberOfLines={1}>
-            {meta}
-          </Text>
-        </View>
-        {status && (
-          <View style={styles.statusBadge}>
-            <Text style={styles.statusText}>{status}</Text>
+    <SwipeToDelete onDelete={canSwipe ? () => onDelete?.(id) : undefined}>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        onPressIn={press.onPressIn}
+        onPress={press.onPress}
+        onLongPress={canHold ? press.onLongPress : undefined}
+        delayLongPress={LONG_PRESS_MS}
+        style={[styles.card, selected && SELECTED_CARD_STYLE]}
+        accessibilityRole="button"
+        accessibilityLabel={selectMode ? `Walk ${name}` : `Open walk ${name}`}
+        accessibilityState={{ selected: selectMode && selected }}
+        accessibilityActions={[
+          ...(canSwipe ? [{ name: 'delete', label: `Delete ${name}` }] : []),
+          ...(canHold ? [{ name: 'select', label: 'Select' }] : []),
+        ]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'delete') {
+            onDelete?.(id);
+          } else if (nativeEvent.actionName === 'select') {
+            onLongPress?.(id);
+          }
+        }}>
+        <View style={styles.header}>
+          {selectMode && <SelectCircle selected={selected} />}
+          <View style={styles.iconBox}>
+            <Footprints size={20} color={COLORS.green} />
           </View>
-        )}
-        {onPress && <ChevronRight size={18} color={COLORS.muted} />}
-      </View>
+          <View style={styles.titleBox}>
+            <Text style={styles.name} numberOfLines={1}>
+              {name}
+            </Text>
+            <Text style={styles.meta} numberOfLines={1}>
+              {meta}
+            </Text>
+          </View>
+          {status && (
+            <View style={styles.statusBadge}>
+              <Text style={styles.statusText}>{status}</Text>
+            </View>
+          )}
+          {!selectMode && <ChevronRight size={18} color={COLORS.muted} />}
+        </View>
 
-      <Text style={styles.stats}>
-        {fingerprintLabel} · {plural(walk.sampleCount, 'sample')}
-        {walk.deviceName ? ` · ${walk.deviceName}` : ''}
-      </Text>
-    </TouchableOpacity>
+        <Text style={styles.stats}>
+          {fingerprintLabel} · {plural(walk.sampleCount, 'sample')}
+          {walk.deviceName ? ` · ${walk.deviceName}` : ''}
+        </Text>
+      </TouchableOpacity>
+    </SwipeToDelete>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: 22,
+    borderRadius: CARD_RADIUS,
     padding: 16,
     borderWidth: 1,
     borderColor: COLORS.border,
     gap: 10,
   },
-  dimmed: { opacity: 0.45 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   iconBox: {
     width: 40,

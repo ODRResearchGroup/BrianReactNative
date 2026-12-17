@@ -31,12 +31,18 @@ export default function HistoryList({
   onClear,
   isSelectMode,
   onToggleSelectMode,
-  selectedIds,
-  onToggleSelect,
+  selectedWalkIds,
+  selectedFingerprintIds,
+  onToggleWalk,
+  onToggleFingerprint,
+  onStartSelectWalk,
+  onStartSelectFingerprint,
   onOpenWalk,
   onOpenFingerprint,
   onAnalyse,
   onDelete,
+  onDeleteWalk,
+  onDeleteFingerprint,
 }: {
   walkRows: WalkRow[];
   unfiled: SensorRecord[];
@@ -48,12 +54,19 @@ export default function HistoryList({
   onClear: () => void;
   isSelectMode: boolean;
   onToggleSelectMode: () => void;
-  selectedIds: string[];
-  onToggleSelect: (id: string) => void;
+  selectedWalkIds: string[];
+  selectedFingerprintIds: string[];
+  onToggleWalk: (walkId: string) => void;
+  onToggleFingerprint: (recordId: string) => void;
+  onStartSelectWalk: (walkId: string) => void;
+  onStartSelectFingerprint: (recordId: string) => void;
   onOpenWalk: (walkId: string) => void;
   onOpenFingerprint: (recordId: string) => void;
   onAnalyse: () => void;
   onDelete: () => void;
+  onDeleteWalk: (walkId: string) => void;
+  onDeleteFingerprint: (recordId: string) => void;
+  devActions?: { onLoad: () => void; onClear: () => void };
 }) {
   const [showFilters, setShowFilters] = useState(false);
   const activeCount = activeFilterCount(filters);
@@ -61,12 +74,13 @@ export default function HistoryList({
   const nothingRecorded = totalWalks === 0 && totalFingerprints === 0;
   const noMatches =
     filtersActive && walkRows.length === 0 && unfiled.length === 0;
+  const selectedCount = selectedWalkIds.length + selectedFingerprintIds.length;
 
   return (
-    <SafeAreaView style={styles.root}>
+    <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.header}>
         <Text style={styles.headerTitle} accessibilityRole="header">
-          History
+          {isSelectMode ? `${selectedCount} selected` : 'History'}
         </Text>
         <TouchableOpacity
           style={[styles.headerPill, isSelectMode && styles.headerPillOn]}
@@ -108,7 +122,7 @@ export default function HistoryList({
 
         {isSelectMode && (
           <Text style={styles.hint}>
-            Select works on unfiled fingerprints. Open a walk to select its own
+            Select walks or unfiled fingerprints. Open a walk to select its
             fingerprints.
           </Text>
         )}
@@ -125,8 +139,11 @@ export default function HistoryList({
                 ? `${matching.length} of ${plural(all.length, 'fingerprint')}`
                 : plural(all.length, 'fingerprint')
             }
-            dimmed={isSelectMode}
-            onPress={isSelectMode ? undefined : () => onOpenWalk(walk.id)}
+            selectMode={isSelectMode}
+            selected={selectedWalkIds.includes(walk.id)}
+            onPress={isSelectMode ? onToggleWalk : onOpenWalk}
+            onLongPress={isSelectMode ? undefined : onStartSelectWalk}
+            onDelete={isSelectMode ? undefined : onDeleteWalk}
           />
         ))}
 
@@ -138,12 +155,10 @@ export default function HistoryList({
             key={record.id}
             record={record}
             selectMode={isSelectMode}
-            selected={selectedIds.includes(record.id)}
-            onPress={() =>
-              isSelectMode
-                ? onToggleSelect(record.id)
-                : onOpenFingerprint(record.id)
-            }
+            selected={selectedFingerprintIds.includes(record.id)}
+            onPress={isSelectMode ? onToggleFingerprint : onOpenFingerprint}
+            onLongPress={isSelectMode ? undefined : onStartSelectFingerprint}
+            onDelete={isSelectMode ? undefined : onDeleteFingerprint}
           />
         ))}
         {!filtersActive && unfiledTotal === 0 && totalWalks > 0 && (
@@ -168,7 +183,8 @@ export default function HistoryList({
 
       {isSelectMode && (
         <SelectionFooter
-          selectedCount={selectedIds.length}
+          walkCount={selectedWalkIds.length}
+          fingerprintCount={selectedFingerprintIds.length}
           onAnalyse={onAnalyse}
           onDelete={onDelete}
         />
@@ -202,10 +218,10 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 16,
     paddingTop: 4,
-    paddingBottom: 40,
+    paddingBottom: 16,
     gap: 12,
   },
-  contentWithFooter: { paddingBottom: 140 },
+  contentWithFooter: { paddingBottom: 130 },
   hint: {
     fontSize: 13,
     lineHeight: 18,

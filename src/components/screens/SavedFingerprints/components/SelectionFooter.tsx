@@ -1,31 +1,33 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { COLORS } from '../../../../consts';
+import { selectionSummary } from '../utils';
 
 export default function SelectionFooter({
-  selectedCount,
+  walkCount,
+  fingerprintCount,
   onAnalyse,
   onDelete,
 }: {
-  selectedCount: number;
+  walkCount: number;
+  fingerprintCount: number;
   onAnalyse: () => void;
   onDelete: () => void;
 }) {
-  const analyseOff = selectedCount < 2;
-  const deleteOff = selectedCount === 0;
+  const analyseOff = walkCount > 0 || fingerprintCount < 2;
+  const deleteOff = walkCount + fingerprintCount === 0;
   return (
     <View style={styles.footer}>
       <Text style={styles.caption}>
-        {selectedCount === 0
-          ? 'Tap fingerprints to select them'
-          : `${selectedCount} selected`}
+        {selectionSummary(walkCount, fingerprintCount)}
       </Text>
       <View style={styles.buttons}>
         <TouchableOpacity
           style={[styles.primaryButton, analyseOff && styles.buttonOff]}
           onPress={onAnalyse}
           disabled={analyseOff}
-          accessibilityRole="button">
+          accessibilityRole="button"
+          accessibilityState={{ disabled: analyseOff }}>
           <Text
             style={[styles.primaryText, analyseOff && styles.buttonTextOff]}>
             Analyse
@@ -35,7 +37,8 @@ export default function SelectionFooter({
           style={[styles.dangerButton, deleteOff && styles.buttonOff]}
           onPress={onDelete}
           disabled={deleteOff}
-          accessibilityRole="button">
+          accessibilityRole="button"
+          accessibilityState={{ disabled: deleteOff }}>
           <Text style={[styles.dangerText, deleteOff && styles.buttonTextOff]}>
             Delete
           </Text>

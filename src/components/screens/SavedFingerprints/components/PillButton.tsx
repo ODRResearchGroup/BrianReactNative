@@ -7,16 +7,19 @@ export default function PillButton({
   onPress,
   disabled = false,
   fullWidth = false,
+  destructive = false,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
   fullWidth?: boolean;
+  destructive?: boolean;
 }) {
   return (
     <TouchableOpacity
       style={[
         styles.pill,
+        destructive && styles.pillDestructive,
         fullWidth && styles.pillFull,
         disabled && styles.disabled,
       ]}
@@ -24,7 +27,9 @@ export default function PillButton({
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={label}>
-      <Text style={styles.text}>{label}</Text>
+      <Text style={[styles.text, destructive && styles.textDestructive]}>
+        {label}
+      </Text>
     </TouchableOpacity>
   );
 }
@@ -40,7 +45,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pillDestructive: {
+    borderColor: COLORS.red,
+    backgroundColor: COLORS.redTint,
+  },
   pillFull: { alignSelf: 'stretch' },
   text: { fontSize: 15, fontWeight: '500', color: COLORS.green },
+  textDestructive: { color: COLORS.red },
   disabled: { opacity: 0.5 },
 });

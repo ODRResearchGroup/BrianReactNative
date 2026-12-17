@@ -73,12 +73,12 @@ src/
     screens/FingerprintMap/          map of saved fingerprints
     screens/SavedFingerprints/       History: walks, unfiled fingerprints, walk map and detail
   services/
-    influx/InfluxDBService.tsx  InfluxDBProvider: GPS, walk state, 5 s walk flush to SQLite
-    influx/client.ts            sends timeseries through BrianBackend
+    walk/WalkRecordingService.tsx  WalkRecordingProvider: GPS, walk state, 5 s walk flush to SQLite and sync_queue
     backendClient.ts            backend session and authenticated fetch
     brianBackend.ts             annotation and media calls to BrianBackend
     database/db.ts              SQLite: walks, sensor_records, captures, annotations, sync_queue
-    database/sensorRecordUpload.ts  uploads one sensor_record to the backend
+    database/sensorRecordUpload.ts  uploads and deletes sensor records and walks on the backend
+    database/recordDeletion.ts  local-first delete of fingerprints and walks, then a queued remote delete
     sync/syncWorker.ts          uploads queued items from sync_queue
     sync/exportService.ts       zip export and per-walk CSV export
     annotations/, audio/, photos/   backend annotation and media services
@@ -86,7 +86,7 @@ src/
     updates/appUpdater.ts       Android self-update from GitHub Releases
 ```
 
-Data flow: BLE notification → `BLEUniversal` decodes float32 → updates `characteristicValues` and emits `ble_data_updated` on `eventEmitter` → `InfluxDBService` builds the live snapshot → during a walk, the snapshot is flushed to SQLite every 5 s.
+Data flow: BLE notification → `BLEUniversal` decodes float32 → updates `characteristicValues` and emits `ble_data_updated` on `eventEmitter` → `WalkRecordingService` builds the live snapshot → during a walk, the snapshot is flushed to SQLite every 5 s.
 
 ## BLE contract (defined by BrianHardware firmware)
 
@@ -125,10 +125,10 @@ Don't change these without a coordinated firmware change.
 
 ## Known problems and gotchas
 
-- **Missing readings are `null`, never `0`.** `valueFor()` in `InfluxDBService` returns `null` for a channel that has no value. Keep it that way when adding channels.
+- **Missing readings are `null`, never `0`.** `valueFor()` in `WalkRecordingService` returns `null` for a channel that has no value. Keep it that way when adding channels.
 - **Live values are looked up by display label** (`BLEUniversal` maps labels such as `'Volatile Organic Compounds'` to keys). Renaming a label in `sensors.ts` requires updating that mapping.
-- **Timeseries writes go through BrianBackend** (`services/influx/client.ts`, `/api/mobile/influx/timeseries`). The app never writes to InfluxDB directly. `src/influxdb.ts` contains a direct `write_lp` client that nothing imports; do not wire it into the app.
-- **Two event emitters:** `eventEmitter` (`BLEUniversal`) and `emitter` (`types/events.ts`). Events emitted on `emitter` are not received by `InfluxDBService`.
+- **Walk samples and fingerprints are stored in Postgres through BrianBackend.** The app uploads them to `/api/mobile/sensor-records` and deletes them with `DELETE /api/mobile/sensor-records/:id` or `DELETE /api/mobile/walks/:walkId`. InfluxDB is no longer written by the app or the backend's live routes; it is read only by the backend's one-off backfill.
+- **Two event emitters:** `eventEmitter` (`BLEUniversal`) and `emitter` (`types/events.ts`). Events emitted on `emitter` are not received by `WalkRecordingService`.
 - **Legacy walk rows:** older rows stored the walk ID in `title` (`walk-…`) and the device ID in `description`. A migration in `db.ts` copies these into `walk_id`. New code must use `walk_id` and the `walks` table.
 - **SQLite migrations** are `ALTER TABLE … ADD COLUMN` statements in `try/catch` inside `getDb()`. Keep migrations additive and safe to run repeatedly; never drop user data.
 - **Keep-awake:** `react-native-keep-awake` keeps the screen on in `SmellWalkScreen` and `DeviceScreen`. Background recording runs through `SmellWalkForegroundService`.
@@ -139,7 +139,7 @@ Don't change these without a coordinated firmware change.
 
 `react-native-config` reads `.env`. Never commit it. The mobile configuration is `BRIAN_BACKEND_URL` and `MAPBOX_PUBLIC_TOKEN`.
 
-InfluxDB credentials belong exclusively in BrianBackend. The app obtains a short-lived backend session at runtime (`services/backendClient.ts`, `/api/session`) and proxies all privileged writes through BrianBackend. Never add a cloud provider key or long-lived bearer token to the mobile `.env`. Values in `.env` are bundled into the APK and can be extracted.
+Database and storage credentials (Postgres, Cloudflare R2, and InfluxDB for the backfill) belong exclusively in BrianBackend. The app obtains a short-lived backend session at runtime (`services/backendClient.ts`, `/api/session`) and proxies all privileged writes through BrianBackend. Never add a cloud provider key or long-lived bearer token to the mobile `.env`. Values in `.env` are bundled into the APK and can be extracted.
 
 ## Releases
 
@@ -147,7 +147,7 @@ Merging to `main` runs `.github/workflows/release.yml`. It builds a signed Andro
 
 ## Data backends
 
-- **Timeseries:** walk samples are sent through BrianBackend to the InfluxDB timeseries store (`services/influx/client.ts`).
-- **Fingerprints and walks:** saved to SQLite first, then uploaded through `sync_queue` and `syncWorker` (`services/database/sensorRecordUpload.ts`, `/api/mobile/sensor-record`).
+- **Walk samples and fingerprints:** saved to SQLite first, then uploaded through `sync_queue` and `syncWorker` (`services/database/sensorRecordUpload.ts`, `/api/mobile/sensor-records`) into Postgres `walk_samples` and `sensor_records`.
+- **Deletes:** `services/database/recordDeletion.ts` removes local rows and files first, purges queued creates for those rows, then enqueues a `delete` item (`sensor_record` or `walk`) in `sync_queue`.
 - **Annotations and media:** `services/annotations/annotationService.ts` and `services/brianBackend.ts` (`/api/annotations`, `/api/annotations/:id/media`).
 - **SQLite on the phone** is the local source of truth. Remote uploads are queued and retried, never the only copy.

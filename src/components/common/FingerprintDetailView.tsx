@@ -32,6 +32,7 @@ export type FingerprintEditor = {
   onTitleChange: (value: string) => void;
   onNoteChange: (value: string) => void;
   onSave: () => void;
+  onDelete?: () => void;
 };
 
 export default function FingerprintDetailView({
@@ -254,12 +255,32 @@ export default function FingerprintDetailView({
             </View>
           )}
         </View>
+        {editor?.onDelete && (
+          <TouchableOpacity
+            onPress={editor.onDelete}
+            style={styles.deleteButton}
+            accessibilityRole="button"
+            accessibilityLabel="Delete fingerprint">
+            <Text style={styles.deleteText}>Delete fingerprint</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  deleteButton: {
+    height: 54,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.red,
+    backgroundColor: COLORS.redTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  deleteText: { fontSize: 16, fontWeight: '500', color: COLORS.red },
   root: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
