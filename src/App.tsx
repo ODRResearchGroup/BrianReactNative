@@ -13,10 +13,9 @@ import { NavigationContainer } from '@react-navigation/native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
   Bluetooth,
-  Bookmark,
   FingerprintPattern,
   Footprints,
-  MapPinned,
+  History,
 } from 'lucide-react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { BLEProvider } from './BLEUniversal';
@@ -30,7 +29,6 @@ import Config from 'react-native-config';
 import SavedFingerprintsScreen from './components/screens/SavedFingerprints/SavedFingerprintsScreen';
 import DeviceScreen from './components/screens/Device/DeviceScreen';
 import FingerprintLiveDataScreen from './components/screens/FingerprintLiveData/FingerprintLiveDataScreen';
-import FingerprintMapScreen from './components/screens/FingerprintMap/FingerprintMapScreen';
 import {
   ensureFullLocationAccess,
   locationAccessMessage,
@@ -41,9 +39,6 @@ const Tab = createBottomTabNavigator();
 
 const renderDeviceIcon = ({ color, size }: { color: string; size: number }) => (
   <Bluetooth color={color} size={size} />
-);
-const renderMapIcon = ({ color, size }: { color: string; size: number }) => (
-  <MapPinned color={color} size={size} />
 );
 
 const renderFingerprintIcon = ({
@@ -58,9 +53,13 @@ const renderWalkIcon = ({ color, size }: { color: string; size: number }) => (
   <Footprints color={color} size={size} />
 );
 
-const renderSavedIcon = ({ color, size }: { color: string; size: number }) => (
-  <Bookmark color={color} size={size} />
-);
+const renderHistoryIcon = ({
+  color,
+  size,
+}: {
+  color: string;
+  size: number;
+}) => <History color={color} size={size} />;
 
 export default function App() {
   const [locationAccessChecked, setLocationAccessChecked] = useState(false);
@@ -169,14 +168,9 @@ export default function App() {
                         options={{ tabBarIcon: renderWalkIcon }}
                       />
                       <Tab.Screen
-                        name="Saved"
+                        name="History"
                         component={SavedFingerprintsScreen}
-                        options={{ tabBarIcon: renderSavedIcon }}
-                      />
-                      <Tab.Screen
-                        name="Map"
-                        component={FingerprintMapScreen}
-                        options={{ tabBarIcon: renderMapIcon }}
+                        options={{ tabBarIcon: renderHistoryIcon }}
                       />
                       <Tab.Screen
                         name="Device"

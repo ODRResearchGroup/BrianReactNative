@@ -17,9 +17,9 @@ import {
 import { FeatureCollection, Feature, Point } from 'geojson';
 import useLiveLocation from '../../../hooks/useLiveLocation';
 import { listSensorRecords, SensorRecord } from '../../../services/database/db';
-import { SavedFingerprintData } from '../../../types/fingerprintTypes';
 import FingerprintMapCard from './FingerprintMapCard';
 import FingerprintDetailView from '../../common/FingerprintDetailView';
+import { recordToSaved } from '../../../sensorRecords';
 
 const USER_ZOOM = 15;
 const FALLBACK_ZOOM = 10;
@@ -62,46 +62,6 @@ function isValidCoordinate(
 }
 
 const isFingerprint = (r: SensorRecord) => r.recordType !== 'walk_sample';
-
-function recordToLegacy(record: SensorRecord): SavedFingerprintData {
-  return {
-    fingerprint: {
-      type: 'sensor_reading',
-      timestamp: new Date(record.recordedAt),
-      source: 'BLE Device',
-      olfactoryData: {
-        readings: {
-          CH4: record.ch4 ?? 0,
-          NH3: record.nh3 ?? 0,
-          HCHO: record.hcho ?? 0,
-          VOC: record.voc ?? 0,
-          Odour: record.odour ?? 0,
-          H2S: record.h2s ?? 0,
-          Etoh: record.etoh ?? 0,
-          NO2: record.no2 ?? 0,
-        },
-        units: {
-          CH4: 'ppm',
-          NH3: 'ppm',
-          HCHO: 'ppm',
-          VOC: 'ppm',
-          Odour: 'a.u.',
-          H2S: 'ppm',
-          Etoh: 'ppm',
-          NO2: 'ppm',
-        },
-      },
-    },
-    location:
-      record.latitude !== null && record.longitude !== null
-        ? { latitude: record.latitude, longitude: record.longitude }
-        : null,
-    fingerprintTitle: { title: record.title },
-    humanDescription: { description: record.description },
-    photoPath: record.photoPath ?? undefined,
-    timestamp: new Date(record.recordedAt).toISOString(),
-  };
-}
 
 export default function FingerprintMapScreen() {
   const [records, setRecords] = useState<SensorRecord[]>([]);
@@ -286,19 +246,9 @@ export default function FingerprintMapScreen() {
   }, [mapReady, firstLocatedRecord]);
 
   if (selectedRecord) {
-    const tags = selectedRecord.tagsJson
-      ? (() => {
-          try {
-            return JSON.parse(selectedRecord.tagsJson!);
-          } catch {
-            return [];
-          }
-        })()
-      : [];
     return (
       <FingerprintDetailView
-        data={recordToLegacy(selectedRecord)}
-        tags={tags}
+        data={recordToSaved(selectedRecord)}
         onBack={() => {
           centeredOnUserRef.current = false;
           centeredOnFallbackRef.current = false;

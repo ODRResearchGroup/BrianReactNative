@@ -108,6 +108,7 @@ export type SyncQueueRow = {
 
 export type WalkRow = {
   id: string;
+  name?: string | null;
   deviceId: string;
   deviceName: string | null;
   startedAt: number;
@@ -116,6 +117,18 @@ export type WalkRow = {
   status: 'active' | 'completed' | 'interrupted';
   appVersion: string | null;
   notes: string | null;
+};
+
+export type WalkSummary = {
+  id: string;
+  name: string | null;
+  deviceId: string;
+  deviceName: string | null;
+  startedAt: number;
+  endedAt: number | null;
+  status: WalkRow['status'];
+  fingerprintCount: number;
+  sampleCount: number;
 };
 
 // ─── DB singleton ─────────────────────────────────────────────────────────────
@@ -404,6 +417,9 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
     } catch {}
     try {
       await db.executeSql('ALTER TABLE walks ADD COLUMN resumed_at INTEGER;');
+    } catch {}
+    try {
+      await db.executeSql('ALTER TABLE walks ADD COLUMN name TEXT;');
     } catch {}
     await migrateSensorRecordsSchemaForNullableChannels(db);
     for (const statement of [
@@ -722,6 +738,18 @@ export async function listFingerprintsByWalkId(
   return rows;
 }
 
+export async function listAllFingerprints(): Promise<SensorRecord[]> {
+  const db = await getDb();
+  const [res] = await db.executeSql(
+    "SELECT * FROM sensor_records WHERE record_type = 'fingerprint' ORDER BY recordedAt DESC;",
+  );
+  const rows: SensorRecord[] = [];
+  for (let i = 0; i < res.rows.length; i++) {
+    rows.push(mapSensorRecord(res.rows.item(i)));
+  }
+  return rows;
+}
+
 export async function getSensorRecord(
   id: string,
 ): Promise<SensorRecord | null> {
@@ -734,6 +762,28 @@ export async function getSensorRecord(
     return null;
   }
   return mapSensorRecord(res.rows.item(0));
+}
+
+export async function updateFingerprintAnnotations(
+  id: string,
+  fields: { title: string; description: string },
+): Promise<void> {
+  const db = await getDb();
+  await db.executeSql(
+    `UPDATE sensor_records
+     SET title = ?, description = ?, sync_status = 'pending'
+     WHERE id = ? AND record_type = 'fingerprint';`,
+    [fields.title, fields.description, id],
+  );
+  const now = Date.now();
+  await enqueueSync({
+    id: `sensor_record-update-${id}-${now}`,
+    entityType: 'sensor_record',
+    entityId: id,
+    operation: 'update',
+    payloadJson: '{}',
+    createdAt: now,
+  });
 }
 
 export async function deleteSensorRecords(ids: string[]): Promise<void> {
@@ -1193,9 +1243,75 @@ export async function listInterruptedWalks(): Promise<WalkRow[]> {
   return rows;
 }
 
+export async function listWalkSummaries(): Promise<WalkSummary[]> {
+  const db = await getDb();
+  const [res] = await db.executeSql(
+    `SELECT
+       ids.walk_id AS id,
+       w.name AS name,
+       w.device_id AS device_id,
+       w.device_name AS device_name,
+       COALESCE(
+         w.started_at,
+         (SELECT MIN(recordedAt) FROM sensor_records WHERE walk_id = ids.walk_id)
+       ) AS started_at_ms,
+       w.ended_at AS ended_at,
+       COALESCE(w.status, 'completed') AS status,
+       (SELECT COUNT(*) FROM sensor_records
+          WHERE walk_id = ids.walk_id AND record_type = 'fingerprint') AS fingerprint_count,
+       (SELECT COUNT(*) FROM sensor_records
+          WHERE walk_id = ids.walk_id AND record_type = 'walk_sample') AS sample_count
+     FROM (
+       SELECT id AS walk_id FROM walks
+       UNION
+       SELECT DISTINCT walk_id FROM sensor_records WHERE walk_id IS NOT NULL
+     ) AS ids
+     LEFT JOIN walks AS w ON w.id = ids.walk_id
+     ORDER BY started_at_ms DESC;`,
+  );
+  const rows: WalkSummary[] = [];
+  for (let i = 0; i < res.rows.length; i++) {
+    const r = res.rows.item(i);
+    rows.push({
+      id: r.id,
+      name: r.name ?? null,
+      deviceId: r.device_id ?? 'unknown',
+      deviceName: r.device_name ?? null,
+      startedAt: r.started_at_ms ?? 0,
+      endedAt: r.ended_at ?? null,
+      status:
+        r.status === 'active' || r.status === 'interrupted'
+          ? r.status
+          : 'completed',
+      fingerprintCount: r.fingerprint_count ?? 0,
+      sampleCount: r.sample_count ?? 0,
+    });
+  }
+  return rows;
+}
+
+export async function updateWalkName(
+  id: string,
+  name: string | null,
+): Promise<void> {
+  const db = await getDb();
+  await db.executeSql(
+    `INSERT OR IGNORE INTO walks (id, device_id, started_at, status)
+     SELECT ?, 'unknown', MIN(recordedAt), 'completed'
+     FROM sensor_records WHERE walk_id = ?
+     HAVING COUNT(*) > 0;`,
+    [id, id],
+  );
+  await db.executeSql('UPDATE walks SET name = ? WHERE id = ?;', [
+    name?.trim() || null,
+    id,
+  ]);
+}
+
 function mapWalk(r: any): WalkRow {
   return {
     id: r.id,
+    name: r.name ?? null,
     deviceId: r.device_id ?? 'unknown',
     deviceName: r.device_name ?? null,
     startedAt: r.started_at,

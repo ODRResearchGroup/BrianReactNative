@@ -4,18 +4,18 @@ Guidance for Claude Code when working in this repository.
 
 ## What this repo is
 
-The mobile app for **BRIAN**, an electronic nose (e-nose) built by the ODR research group at Malmö University. The app connects to a BRIAN device over Bluetooth Low Energy (BLE), shows live sensor data, and records **smell walks**: GPS-tagged sensor data plus "fingerprints" (a sensor snapshot with a title, description, photo, audio note and olfactory tags).
+The mobile app for **BRIAN**, an electronic nose (e-nose) built by the ODR research group at Malmö University. The app connects to a BRIAN device over Bluetooth Low Energy (BLE), shows live sensor data, and records **smell walks**: GPS-tagged sensor data plus **fingerprints** (a sensor snapshot with a title, description, photo, audio note and tags, saved at capture time).
 
 Related repos:
 
-- **BrianHardware** (https://github.com/ODRResearchGroup/BrianHardware) — ESP32 firmware; defines the BLE contract below
-- **BrianWeb** (https://github.com/ODRResearchGroup/BrianWeb) — Web Bluetooth dashboard
+- **BrianHardware** (https://github.com/ODRResearchGroup/BrianHardware): ESP32 firmware; defines the BLE contract below
+- **BrianWeb** (https://github.com/ODRResearchGroup/BrianWeb): Web Bluetooth dashboard
 
-All app/software issues are tracked here; hardware and firmware issues go in BrianHardware.
+App and software issues are tracked here; hardware and firmware issues go in BrianHardware.
 
 ## Platforms
 
-**Android is used in the field, but iOS compatibility must be kept in every change.** Guard platform-specific code with `Platform.OS`, add iOS equivalents (Info.plist keys, background modes, permission strings) when adding Android permissions or native behaviour, and say in the PR what could not be tested on iOS.
+Android is used in the field, but iOS compatibility must be kept in every change. Guard platform-specific code with `Platform.OS`, add iOS equivalents (Info.plist keys, background modes, permission strings) when adding Android permissions or native behaviour, and say in the PR what could not be tested on iOS.
 
 ## Commands
 
@@ -24,58 +24,80 @@ npm start                  # Metro
 npm run android            # debug build (needs Metro)
 npm run android:release    # standalone release build, no Metro needed
 npm run ios                # after: bundle install && bundle exec pod install (in ios/)
-npm run lint               # ESLint (@react-native config)
+npm run lint               # ESLint
 npm run typecheck          # tsc --noEmit
-npm run format:check       # Prettier 2.8.8 (npm run format to fix)
-npm test                   # Jest (only __tests__/App.test.tsx so far)
+npm run format:check       # Prettier (npm run format to fix)
+npm test                   # Jest, tests in __tests__/
 ```
 
-Before opening a PR, run **lint, typecheck and format:check** (these are what CI runs in `.github/workflows/quality.yml`) and `npm test`. Add Jest tests for new pure logic (parsers, aggregators, line protocol, migrations). BLE, GPS and camera behaviour must be tested on a real phone by a person; list what to test in the PR.
+Before opening a PR, run lint, typecheck, format:check and test. Add Jest tests for new pure logic (parsers, aggregators, line protocol, migrations, filters). BLE, GPS and camera behaviour must be tested on a real phone by a person; list what to test in the PR.
 
 ## Stack
 
-React Native 0.79.2 (New Architecture), React 19, TypeScript 5.0, React Navigation 7 (bottom tabs + native stack), Reanimated 4 + worklets, `react-native-ble-plx`, `react-native-geolocation-service`, `react-native-sqlite-storage`, `@react-native-async-storage/async-storage`, `react-native-vision-camera`, `react-native-audio-recorder-player`, MapLibre, Skia, Victory, `mitt` for events, `react-native-config` for env vars.
+- React Native 0.79.2 (New Architecture), React 19, TypeScript ~5.8
+- React Navigation 7 (`@react-navigation/bottom-tabs`, `@react-navigation/native-stack`)
+- BLE: `react-native-ble-plx`. GPS: `react-native-geolocation-service`. Background recording: `services/background/SmellWalkForegroundService.ts`
+- Local storage: `react-native-sqlite-storage` (`smellwalk.db`), `@react-native-async-storage/async-storage`
+- Media: `react-native-vision-camera`, `react-native-audio-recorder-player`, `react-native-image-picker`, `react-native-fs`
+- Maps: `@rnmapbox/maps` (Mapbox)
+- Charts and graphics: `victory`, `victory-native`, `@salmonco/react-native-radar-chart`, `@shopify/react-native-skia`, `react-native-svg`
+- Events: `mitt`. Env vars: `react-native-config`. Icons: `lucide-react-native`
+- Jest, ESLint, Prettier 2.8.8
 
-Code style: Prettier with single quotes, trailing commas, `arrowParens: 'avoid'`, `bracketSameLine: true`. Functional components with hooks.
+Code style: Prettier with single quotes, trailing commas, `arrowParens: 'avoid'`, `bracketSameLine: true`, CRLF line endings. Functional components with hooks.
+
+## Conventions
+
+- **One component per file.** Helper functions go in `utils.ts`, constants in `consts.ts`, and types in `types.ts` inside the feature folder. Components live in a `components/` subfolder.
+- **Colours come from `COLORS` in `src/consts.ts`.** Do not add hex values to components.
+- **Sensors come from `src/sensors.ts`.** It is the single registry of gas and environmental channels. Do not hard-code channel lists in screens or services; use `SENSOR_DEFINITIONS` and the helpers exported next to it.
+- Comments only where the reason is not obvious from the code.
 
 ## Architecture
 
 ```
 src/
-  App.tsx                     providers + navigation (tabs and stack; RootStackParamList)
-  BLEUniversal.tsx            BLEProvider: scan, connect, subscribe, float32 decode; exports eventEmitter
-  config.ts                   Influx config from react-native-config
-  influxdb.ts                 InfluxDBClient + line-protocol builder (posts to /api/v3/write_lp)
-  types/events.ts             event types; ALSO exports a second mitt instance `emitter` (see gotchas)
-  types/fingerprintTypes.ts   SensorReadings, SavedFingerprintData (AsyncStorage format)
-  hooks/                      useLiveLocation, usePressAnimation
+  App.tsx                       providers and navigation
+  BLEUniversal.tsx              BLE provider: scan, connect, subscribe, float32 decode; exports eventEmitter
+  sensors.ts                    sensor registry: gas and environmental channels, UUIDs, units, board status
+  sensorRecords.ts              converts stored sensor_records rows to SavedFingerprintData
+  influxdb.ts                   direct InfluxDB line-protocol client; not imported by the app (see gotchas)
+  types/events.ts               event types; exports `emitter`, a second mitt instance (see gotchas)
+  types/fingerprintTypes.ts     SensorReadings and SavedFingerprintData
+  hooks/                        useLiveLocation, usePressAnimation, useNotice
   components/
-    BLE/BLEScreen             device list, connect, enables notifications
-    FingerprintLiveDataScreen/                 live radar + mini plots; 15 s averaged fingerprint (saves to AsyncStorage)
-    SmellWalk/                start/stop walk, live map, fingerprint button
-    common/FingerprintModal   fingerprint form: title, description, photo, audio; saves to SQLite + sync queue
-    ...                       annotation, photo, history, map, analysis screens
+    common/                     shared views: FingerprintDetailView, FingerprintModal, SensorReadingsPanel, LiveLocationMap, CustomRadarChart, ...
+    screens/Device/, DeviceScreen/   BLE device list and connection
+    screens/FingerprintLiveData/     live radar and averaged fingerprint
+    screens/SmellWalk/               start and stop walk, live map, fingerprint button
+    screens/FingerprintMap/          map of saved fingerprints
+    screens/SavedFingerprints/       History: walks, unfiled fingerprints, walk map and detail
   services/
-    influx/InfluxDBService    InfluxDBProvider: GPS watch, walk state, 5 s walk flush to SQLite
-    database/db.ts            SQLite (smellwalk.db): sensor_records, captures, annotations, sync_queue
-    sync/syncWorker.ts        uploads queued items to BrianBackend
-    sync/exportService.ts     zip export and per-walk CSV export
-    audio/, photos/, annotations/   Backend media and annotation services
-    updates/appUpdater.ts     Android-only self-update from GitHub Releases
+    influx/InfluxDBService.tsx  InfluxDBProvider: GPS, walk state, 5 s walk flush to SQLite
+    influx/client.ts            sends timeseries through BrianBackend
+    backendClient.ts            backend session and authenticated fetch
+    brianBackend.ts             annotation and media calls to BrianBackend
+    database/db.ts              SQLite: walks, sensor_records, captures, annotations, sync_queue
+    database/sensorRecordUpload.ts  uploads one sensor_record to the backend
+    sync/syncWorker.ts          uploads queued items from sync_queue
+    sync/exportService.ts       zip export and per-walk CSV export
+    annotations/, audio/, photos/   backend annotation and media services
+    background/, beacons/, indoor/, location/   background recording, beacon scanning, indoor positioning, location permissions
+    updates/appUpdater.ts       Android self-update from GitHub Releases
 ```
 
-Data flow: BLE notification → `BLEUniversal` decodes float32 → updates `characteristicValues[label]` and emits `ble_data_updated` on `eventEmitter` → `InfluxDBService` maps it to a `sensor_reading` event → during a walk, readings are merged and flushed every 5 s to SQLite.
+Data flow: BLE notification → `BLEUniversal` decodes float32 → updates `characteristicValues` and emits `ble_data_updated` on `eventEmitter` → `InfluxDBService` builds the live snapshot → during a walk, the snapshot is flushed to SQLite every 5 s.
 
 ## BLE contract (defined by BrianHardware firmware)
 
 Don't change these without a coordinated firmware change.
 
 - Device name `Brian-XXXXXX` (unique per device). On Android, `device.id` is the MAC address; prefer the name as a human-readable device ID.
-- Sensor values are **4-byte little-endian float32**. Gas channels are **volts** (not ppm, despite some `units: 'ppm'` labels in the code). Battery percentage is an unsigned byte; estimated runtime is a 4-byte little-endian float32 in hours.
+- Sensor values are **4-byte little-endian float32**. Gas channels are **volts**, not ppm, despite some `units` labels in the code. Battery percentage is an unsigned byte; estimated runtime is a 4-byte little-endian float32 in hours.
 - The firmware only creates characteristics for sensor boards it detects, so **subscribe only to characteristics that exist after discovery**, and don't let one missing characteristic break the rest.
-- Firmware notifies each channel in turn, then waits 5 s; values arrive one at a time and must be **combined into snapshots** in the app.
+- Firmware notifies each channel in turn, then waits 5 s. Values arrive one at a time and must be **combined into snapshots** in the app.
 - ESS service `0000181a-0000-1000-8000-00805f9b34fb`; custom service `de664a17-7db4-449f-97ba-5514e19a9d94`.
-- Battery percentage: Battery Service `0000180f-0000-1000-8000-00805f9b34fb`, characteristic `00002a19-0000-1000-8000-00805f9b34fb`; estimated runtime: custom characteristic `d5e4f3a2-b1c0-4d9e-8f7a-6b5c4d3e2f10`. Both are notified and exposed in `characteristicValues` as `Battery Percentage` and `Battery Runtime`.
+- Battery percentage: Battery Service `0000180f-0000-1000-8000-00805f9b34fb`, characteristic `00002a19-0000-1000-8000-00805f9b34fb`. Estimated runtime: custom characteristic `d5e4f3a2-b1c0-4d9e-8f7a-6b5c4d3e2f10`. Both are notified and exposed in `characteristicValues` as `Battery Percentage` and `Battery Runtime`.
 
 | Channel               | Characteristic                         | Unit                                             |
 | --------------------- | -------------------------------------- | ------------------------------------------------ |
@@ -95,52 +117,37 @@ Don't change these without a coordinated firmware change.
 | Humidity              | `00002a6f-…` (ESS)                     | %                                                |
 | Altitude              | `00002a69-…` (ESS)                     | m                                                |
 | BME680 gas resistance | `5b0e3c0b-1a44-4b76-82ee-8c2adc2dd8e9` | Ω                                                |
-| Time sync (write)     | `a1b2c3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d` | Unix seconds, 8 bytes LE, encrypted link         |
 | Board status          | `407fd299-d6ed-45ed-ab21-437f101c8acd` | 1-byte bitmask, read-only, captured once at boot |
 
 (16-bit UUIDs expand to `0000XXXX-0000-1000-8000-00805f9b34fb`.)
 
-**Board status** (`sensors.ts` → `BOARD_STATUS_CHARACTERISTIC_UUID`/`BOARD_STATUS_DEFINITIONS`): bit _n_ set = that I2C device was detected at boot (bit 0/1/2 = ADS1/ADS2/ADS3, bit 3 = BME680, bit 4 = LC709203F battery monitor). Not live — the firmware never re-checks after boot, so this won't catch a device failing mid-walk. Read once via `readBoardStatus()` right after connecting (see `BLEScreen.tsx`); it is not a `SENSOR_DEFINITIONS` entry since it isn't a notified sensor value. Battery characteristics are registered separately in `BATTERY_CHARACTERISTIC_DEFINITIONS` because their payload formats differ from sensor floats.
+**Board status** (`sensors.ts`, `BOARD_STATUS_CHARACTERISTIC_UUID` and `BOARD_STATUS_DEFINITIONS`): bit _n_ set means that I2C device was detected at boot (bit 0/1/2 = ADS1/ADS2/ADS3, bit 3 = BME680, bit 4 = LC709203F battery monitor). It is not live. The firmware never re-checks after boot, so this won't catch a device failing mid-walk. It is read once via `readBoardStatus()` after connecting. Battery characteristics are registered separately in `BATTERY_CHARACTERISTIC_DEFINITIONS` because their payload formats differ from sensor floats.
 
 ## Known problems and gotchas
 
-- **Only 8 of the 11 gas channels and none of the environmental channels are used** (#26). The 8-sensor list is hard-coded in `BLEScreen.tsx`, `InfluxDBService.tsx`, `fingerprintTypes.ts`, `FingerprintLiveDataScreen.tsx`, `SmellWalkScreen.tsx`, `FingerprintModal.tsx`, `db.ts`, `exportService.ts` and `sensorRecordUpload.ts`. Prefer a single sensor registry over adding to each list.
-- Live values are looked up by **display label**, including the misspelling `'Voletile Organic Compounds'`. Don't "fix" the spelling in one place only.
-- **Influx writes were removed** in commit 32d4e58; `InfluxDBClient` is unused (#27).
-- **Missing readings are stored as `0`** (`valueFor()` in `InfluxDBService`). Missing must be `null`/omitted.
-- **Two event emitters:** `eventEmitter` (BLEUniversal) and `emitter` (types/events). Fingerprints emitted on `emitter` are never heard by `InfluxDBService`.
-- Walk rows reuse `sensor_records.title` for the walk ID and `description` for the device ID (#28).
-- Fingerprint capture timing is inconsistent between Live Data and Smell Walk; time and location are taken at save time (#29).
-- `react-native-keep-awake` is installed but unused; nothing keeps recording alive in the background (#24).
-- SQLite migrations are done with `ALTER TABLE … ADD COLUMN` in `try/catch` inside `getDb()`. Keep migrations additive and safe to run repeatedly; never drop user data.
-- `__DEV__` shortcuts exist (treat as connected, fake readings). Don't let them leak into release behaviour.
-- Windows: keep the project in a short path (e.g. `C:/ODR/BrianReactNative`); long paths break the New Architecture build.
+- **Missing readings are `null`, never `0`.** `valueFor()` in `InfluxDBService` returns `null` for a channel that has no value. Keep it that way when adding channels.
+- **Live values are looked up by display label** (`BLEUniversal` maps labels such as `'Volatile Organic Compounds'` to keys). Renaming a label in `sensors.ts` requires updating that mapping.
+- **Timeseries writes go through BrianBackend** (`services/influx/client.ts`, `/api/mobile/influx/timeseries`). The app never writes to InfluxDB directly. `src/influxdb.ts` contains a direct `write_lp` client that nothing imports; do not wire it into the app.
+- **Two event emitters:** `eventEmitter` (`BLEUniversal`) and `emitter` (`types/events.ts`). Events emitted on `emitter` are not received by `InfluxDBService`.
+- **Legacy walk rows:** older rows stored the walk ID in `title` (`walk-…`) and the device ID in `description`. A migration in `db.ts` copies these into `walk_id`. New code must use `walk_id` and the `walks` table.
+- **SQLite migrations** are `ALTER TABLE … ADD COLUMN` statements in `try/catch` inside `getDb()`. Keep migrations additive and safe to run repeatedly; never drop user data.
+- **Keep-awake:** `react-native-keep-awake` keeps the screen on in `SmellWalkScreen` and `DeviceScreen`. Background recording runs through `SmellWalkForegroundService`.
+- **`__DEV__` shortcuts** exist in `FingerprintModal`, `backendClient` and `appUpdater` (fake readings and connection state). They must not change release behaviour.
+- **Windows:** keep the project in a short path (for example `C:/ODR/BrianReactNative`). Long paths can break the New Architecture build.
 
 ## Configuration and secrets
 
-`react-native-config` reads `.env` (never commit it; `.env.example` is the template).
-The only mobile configuration is `BRIAN_BACKEND_URL`.
+`react-native-config` reads `.env`. Never commit it. The mobile configuration is `BRIAN_BACKEND_URL` and `MAPBOX_PUBLIC_TOKEN`.
 
-InfluxDB credentials belong exclusively in BrianBackend.
-The app obtains a short-lived backend session at runtime and proxies all
-privileged writes through BrianBackend. Never add a
-cloud provider key or long-lived bearer token to the mobile `.env`; values in
-`.env` are bundled into the APK and can be extracted.
+InfluxDB credentials belong exclusively in BrianBackend. The app obtains a short-lived backend session at runtime (`services/backendClient.ts`, `/api/session`) and proxies all privileged writes through BrianBackend. Never add a cloud provider key or long-lived bearer token to the mobile `.env`. Values in `.env` are bundled into the APK and can be extracted.
 
 ## Releases
 
-Merging to `main` runs `.github/workflows/release.yml`: builds a signed Android APK (versionCode = run number), publishes it with `version.json` to GitHub Releases, and the app's updater (`appUpdater.ts`) offers the update on launch. Don't change the keystore handling or version scheme without discussion. Work normally goes through feature branches and PRs.
+Merging to `main` runs `.github/workflows/release.yml`. It builds a signed Android APK (versionCode = run number), publishes it with `version.json` to GitHub Releases, and the app's updater (`services/updates/appUpdater.ts`) offers the update on launch. Don't change the keystore handling or version scheme without discussion. Work normally goes through feature branches and PRs.
 
 ## Data backends
 
-- **InfluxDB** (hosted free tier for now, self-hosted later; keep the URL configurable): one combined point every 5 s during walks (GPS + all sensor channels) in the timeseries database; one point per fingerprint (GPS + readings + annotation text + media IDs) in a fingerprints database.
-- **SQLite on the phone** is the local source of truth; remote uploads should be queued and retried, never the only copy.
-- **BrianBackend/R2** for annotations, audio and photos (via `sync_queue` and `syncWorker`).
-
-## Other agent files
-
-`.github/agents/` contains docs, lint and test agent descriptions, and `.claude/settings.json` holds local permission allowances; follow them where relevant.
-
-## Current priorities (September 2026)
-
-An outdoor smell walk with several e-noses is planned for **25 Sept 2026** on Android phones. The checklist is **#30**. App blockers: #25 (Influx setup, done by a person), #26 (all sensors), #27 (Influx writes + 5 s snapshots), #24 (keep recording; step 1 keep-awake is enough for the walk). Then #28 (continuous local storage). Lower priority: #29, #16. Issues labelled `claude-code` are scoped for an agent to attempt; #26 and #27 touch the same files and are best done together.
+- **Timeseries:** walk samples are sent through BrianBackend to the InfluxDB timeseries store (`services/influx/client.ts`).
+- **Fingerprints and walks:** saved to SQLite first, then uploaded through `sync_queue` and `syncWorker` (`services/database/sensorRecordUpload.ts`, `/api/mobile/sensor-record`).
+- **Annotations and media:** `services/annotations/annotationService.ts` and `services/brianBackend.ts` (`/api/annotations`, `/api/annotations/:id/media`).
+- **SQLite on the phone** is the local source of truth. Remote uploads are queued and retried, never the only copy.
