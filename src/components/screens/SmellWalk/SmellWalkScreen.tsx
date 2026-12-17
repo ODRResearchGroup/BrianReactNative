@@ -71,8 +71,8 @@ import {
 } from '../../../services/database/db';
 import {
   LiveLocation,
-  useInfluxDB,
-} from '../../../services/influx/InfluxDBService';
+  useWalkRecording,
+} from '../../../services/walk/WalkRecordingService';
 import {
   ensureFullLocationAccess,
   locationAccessMessage,
@@ -116,7 +116,7 @@ export default function SmellWalkScreen() {
     stopSmellWalk,
     walkId,
     ingestReadings,
-  } = useInfluxDB();
+  } = useWalkRecording();
   const navigation = useNavigation<NavigationProp<{ Device: undefined }>>();
   const [mapVisible, setMapVisible] = useState(false);
   const [screenFocused, setScreenFocused] = useState(false);

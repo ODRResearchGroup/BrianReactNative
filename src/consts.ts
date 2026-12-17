@@ -19,7 +19,24 @@ export const COLORS = {
   wave: '#b8bdb4',
   white: '#ffffff',
   hintBg: 'rgba(16,18,16,0.62)',
+  trail: '#e4572e',
+  marker: '#ff7043',
 };
+
+export const MAP_STYLE_URL =
+  'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
+
+export const LOCATION_POINT_STYLE = {
+  circleColor: COLORS.marker,
+  circleRadius: 8,
+  circleStrokeWidth: 2,
+  circleStrokeColor: COLORS.white,
+};
+
+export const NAME_MAX_LENGTH = 80;
+export const NOTE_MAX_LENGTH = 1000;
+export const NOTICE_MS = 2600;
+export const LONG_PRESS_MS = 300;
 
 export const CHANNEL_COLORS = [
   '#1f5c3f',

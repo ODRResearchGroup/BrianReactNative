@@ -5,51 +5,52 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  TextInput,
   Image,
   SafeAreaView,
 } from 'react-native';
 import { MapView, Camera, ShapeSource, CircleLayer } from '@rnmapbox/maps';
+import { ChevronRight, ChevronUp } from 'lucide-react-native';
 import SensorReadingsPanel from './SensorReadingsPanel';
 import type { SavedFingerprintData } from '../../types/fingerprintTypes';
 import CustomRadarChart, { gasSeries } from './CustomRadarChart';
-import { COLORS } from '../../consts';
-import { ChevronRight, ChevronUp } from 'lucide-react-native';
+import {
+  COLORS,
+  LOCATION_POINT_STYLE,
+  MAP_STYLE_URL,
+  NAME_MAX_LENGTH,
+  NOTE_MAX_LENGTH,
+} from '../../consts';
+import { capturedLabel } from './utils';
 
-const locationPointStyle = {
-  circleColor: '#ff7043',
-  circleRadius: 8,
-  circleStrokeWidth: 2,
-  circleStrokeColor: '#fff',
+export type FingerprintEditor = {
+  title: string;
+  note: string;
+  nameError: boolean;
+  dirty: boolean;
+  saving: boolean;
+  onTitleChange: (value: string) => void;
+  onNoteChange: (value: string) => void;
+  onSave: () => void;
+  onDelete?: () => void;
 };
-
-const capturedLabel = (ts: unknown) => {
-  const d = ts ? new Date(ts as any) : new Date();
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  return sameDay
-    ? `Captured today, ${time}`
-    : `Captured ${d.toLocaleDateString()}, ${time}`;
-};
-
-interface FingerprintDetailViewProps {
-  data: SavedFingerprintData;
-  onBack: () => void;
-  tags?: string[];
-}
 
 export default function FingerprintDetailView({
   data,
   onBack,
-  tags = [],
-}: FingerprintDetailViewProps) {
+  editor,
+}: {
+  data: SavedFingerprintData;
+  onBack: () => void;
+  editor?: FingerprintEditor;
+}) {
   const [showChart, setShowChart] = useState(false);
 
-  const title = data.fingerprintTitle?.title?.trim() || '';
-  const description = data.humanDescription?.description?.trim() || '';
+  const savedTitle = data.fingerprintTitle?.title?.trim() || '';
+  const savedDescription = data.humanDescription?.description?.trim() || '';
+  const title = editor ? editor.title.trim() : savedTitle;
+  const description = editor ? editor.note.trim() : savedDescription;
+
   const readings = useMemo(
     () =>
       (data.fingerprint?.olfactoryData?.readings ?? {}) as Record<
@@ -64,6 +65,8 @@ export default function FingerprintDetailView({
     [readings, title],
   );
 
+  const saveDisabled = !editor || !editor.dirty || editor.saving;
+
   return (
     <SafeAreaView style={styles.root}>
       <View style={styles.header}>
@@ -71,19 +74,34 @@ export default function FingerprintDetailView({
           onPress={onBack}
           style={styles.headerButton}
           accessibilityRole="button"
-          accessibilityLabel="Back">
-          <Text style={styles.backText}>Back</Text>
+          accessibilityLabel={editor ? 'Cancel editing' : 'Back'}>
+          <Text style={styles.backText}>{editor ? 'Cancel' : 'Back'}</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle} accessibilityRole="header">
           Fingerprint
         </Text>
-        <View style={styles.headerButton} />
+        {editor ? (
+          <TouchableOpacity
+            onPress={editor.onSave}
+            disabled={saveDisabled}
+            style={[styles.headerButton, styles.headerButtonEnd]}
+            accessibilityRole="button"
+            accessibilityLabel="Save changes">
+            <Text style={[styles.saveText, saveDisabled && styles.muted]}>
+              {editor.saving ? 'Saving…' : 'Save'}
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.headerButton} />
+        )}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
         <View style={styles.card}>
           <View style={styles.summaryRow}>
-            <View style={styles.miniRadarBox}>
+            <View style={styles.radarBox}>
               <CustomRadarChart variant="compact" size={56} data={radar} />
             </View>
             <View style={styles.summaryText}>
@@ -91,26 +109,24 @@ export default function FingerprintDetailView({
                 {title || 'Untitled'}
               </Text>
               <Text style={styles.summarySub}>
-                {capturedLabel(data.timestamp)}
+                {capturedLabel(new Date(data.timestamp).getTime())}
               </Text>
             </View>
             <TouchableOpacity
-              style={styles.chartLink}
-              onPress={() => setShowChart(v => !v)}
+              style={styles.fullDataButton}
+              onPress={() => setShowChart(open => !open)}
               accessibilityRole="button"
               accessibilityLabel={
                 showChart ? 'Hide full chart' : 'View full chart'
               }>
-              <Text style={styles.chartLinkText}>
+              <Text style={styles.fullDataText}>
                 {showChart ? 'Hide' : 'Full data'}
               </Text>
-              <View>
-                {showChart ? (
-                  <ChevronUp size={16} color={COLORS.green} />
-                ) : (
-                  <ChevronRight size={16} color={COLORS.green} />
-                )}
-              </View>
+              {showChart ? (
+                <ChevronUp size={16} color={COLORS.green} />
+              ) : (
+                <ChevronRight size={16} color={COLORS.green} />
+              )}
             </TouchableOpacity>
           </View>
         </View>
@@ -124,41 +140,59 @@ export default function FingerprintDetailView({
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>Name</Text>
-          <View style={styles.valueBox}>
-            <Text style={[styles.valueText, !title && styles.placeholderText]}>
-              {title || 'No name'}
-            </Text>
-          </View>
+          {editor ? (
+            <>
+              <TextInput
+                style={[styles.input, editor.nameError && styles.inputError]}
+                value={editor.title}
+                onChangeText={editor.onTitleChange}
+                placeholder="Name this fingerprint"
+                placeholderTextColor={COLORS.muted}
+                maxLength={NAME_MAX_LENGTH}
+                accessibilityLabel="Fingerprint name"
+              />
+              {editor.nameError && (
+                <Text style={styles.errorText}>A name is required</Text>
+              )}
+            </>
+          ) : (
+            <View style={styles.valueBox}>
+              <Text style={[styles.valueText, !title && styles.placeholder]}>
+                {title || 'No name'}
+              </Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>Note</Text>
-          <View style={[styles.valueBox, styles.noteBox]}>
-            <Text
-              style={[
-                styles.valueText,
-                styles.noteText,
-                !description && styles.placeholderText,
-              ]}>
-              {description || 'No note'}
-            </Text>
-          </View>
+          {editor ? (
+            <TextInput
+              style={[styles.input, styles.noteInput]}
+              value={editor.note}
+              onChangeText={editor.onNoteChange}
+              placeholder="What did you smell?"
+              placeholderTextColor={COLORS.muted}
+              multiline
+              textAlignVertical="top"
+              maxLength={NOTE_MAX_LENGTH}
+              accessibilityLabel="Fingerprint note"
+            />
+          ) : (
+            <View style={[styles.valueBox, styles.noteBox]}>
+              <Text
+                style={[
+                  styles.valueText,
+                  styles.noteText,
+                  !description && styles.placeholder,
+                ]}>
+                {description || 'No note'}
+              </Text>
+            </View>
+          )}
         </View>
 
-        {tags.length > 0 && (
-          <View style={styles.card}>
-            <Text style={styles.cardLabel}>Olfactory tags</Text>
-            <View style={styles.tagsWrap}>
-              {tags.map(tag => (
-                <View key={tag} style={styles.tagChip}>
-                  <Text style={styles.tagText}>{tag}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
-
-        {data.photoPath ? (
+        {data.photoPath && (
           <View style={styles.card}>
             <Text style={styles.cardLabel}>Photo</Text>
             <Image
@@ -168,7 +202,7 @@ export default function FingerprintDetailView({
               accessibilityLabel="Attached photo"
             />
           </View>
-        ) : null}
+        )}
 
         <View style={styles.card}>
           <Text style={styles.cardLabel}>Location</Text>
@@ -176,7 +210,7 @@ export default function FingerprintDetailView({
             <View style={styles.mapContainer}>
               <MapView
                 style={styles.map}
-                styleURL="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json"
+                styleURL={MAP_STYLE_URL}
                 attributionEnabled={false}
                 logoEnabled={false}
                 scrollEnabled={false}
@@ -208,22 +242,45 @@ export default function FingerprintDetailView({
                       },
                     ],
                   }}>
-                  <CircleLayer id="location-point" style={locationPointStyle} />
+                  <CircleLayer
+                    id="location-point"
+                    style={LOCATION_POINT_STYLE}
+                  />
                 </ShapeSource>
               </MapView>
             </View>
           ) : (
             <View style={[styles.mapContainer, styles.noLocation]}>
-              <Text style={styles.placeholderText}>No location data</Text>
+              <Text style={styles.placeholder}>No location data</Text>
             </View>
           )}
         </View>
+        {editor?.onDelete && (
+          <TouchableOpacity
+            onPress={editor.onDelete}
+            style={styles.deleteButton}
+            accessibilityRole="button"
+            accessibilityLabel="Delete fingerprint">
+            <Text style={styles.deleteText}>Delete fingerprint</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  deleteButton: {
+    height: 54,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.red,
+    backgroundColor: COLORS.redTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  deleteText: { fontSize: 16, fontWeight: '500', color: COLORS.red },
   root: { flex: 1, backgroundColor: COLORS.bg },
   header: {
     flexDirection: 'row',
@@ -239,9 +296,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     justifyContent: 'center',
   },
+  headerButtonEnd: { alignItems: 'flex-end' },
   headerTitle: { fontSize: 17, fontWeight: '500', color: COLORS.ink },
   backText: { fontSize: 16, color: COLORS.ink },
-  scrollContent: {
+  saveText: { fontSize: 16, fontWeight: '600', color: COLORS.green },
+  muted: { opacity: 0.4 },
+  content: {
     paddingHorizontal: 16,
     paddingTop: 4,
     paddingBottom: 32,
@@ -257,7 +317,7 @@ const styles = StyleSheet.create({
   },
   cardLabel: { fontSize: 15, fontWeight: '500', color: COLORS.ink },
   summaryRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  miniRadarBox: {
+  radarBox: {
     width: 60,
     height: 60,
     borderRadius: 16,
@@ -268,14 +328,14 @@ const styles = StyleSheet.create({
   summaryText: { flex: 1, minWidth: 0 },
   summaryTitle: { fontSize: 16, fontWeight: '500', color: COLORS.ink },
   summarySub: { fontSize: 13, color: COLORS.muted, marginTop: 2 },
-  chartLink: {
+  fullDataButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 4,
     minHeight: 44,
     paddingLeft: 8,
   },
-  chartLinkText: { fontSize: 14, fontWeight: '500', color: COLORS.green },
+  fullDataText: { fontSize: 14, fontWeight: '500', color: COLORS.green },
   valueBox: {
     minHeight: 52,
     borderRadius: 14,
@@ -292,15 +352,25 @@ const styles = StyleSheet.create({
   },
   valueText: { fontSize: 17, color: COLORS.ink },
   noteText: { fontSize: 16, lineHeight: 22 },
-  placeholderText: { color: '#8a8c86', fontSize: 14 },
-  tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tagChip: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    backgroundColor: COLORS.greenTint,
+  placeholder: { color: COLORS.muted, fontSize: 14 },
+  input: {
+    minHeight: 52,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.bg,
+    paddingHorizontal: 14,
+    fontSize: 17,
+    color: COLORS.ink,
   },
-  tagText: { fontSize: 13, fontWeight: '500', color: COLORS.green },
+  inputError: { borderColor: COLORS.red },
+  noteInput: {
+    minHeight: 110,
+    paddingVertical: 12,
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  errorText: { fontSize: 13, fontWeight: '500', color: COLORS.red },
   photo: { width: '100%', height: 220, borderRadius: 16 },
   mapContainer: {
     height: 220,

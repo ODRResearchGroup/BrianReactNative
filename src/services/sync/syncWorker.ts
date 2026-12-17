@@ -5,7 +5,12 @@ import {
   getSensorRecord,
   updateCaptureStatus,
 } from '../database/db';
-import { uploadSensorRecord } from '../database/sensorRecordUpload';
+import {
+  deleteSensorRecordRemote,
+  deleteWalkRemote,
+  uploadSensorRecord,
+} from '../database/sensorRecordUpload';
+import type { SensorRecordUploadContext } from '../database/sensorRecordPayload';
 import {
   saveAnnotationRemote,
   saveAnnotation,
@@ -14,6 +19,19 @@ import {
 import { uploadAnnotationMedia } from '../brianBackend';
 
 let running = false;
+
+function parseUploadContext(payloadJson: string): SensorRecordUploadContext {
+  try {
+    const parsed: unknown = JSON.parse(payloadJson);
+    if (typeof parsed !== 'object' || parsed === null) {
+      return {};
+    }
+    const { deviceName, environment } = parsed as SensorRecordUploadContext;
+    return { deviceName: deviceName ?? null, environment: environment ?? null };
+  } catch {
+    return {};
+  }
+}
 
 export async function runSyncWorker(): Promise<void> {
   if (running) {
@@ -29,13 +47,22 @@ export async function runSyncWorker(): Promise<void> {
     await Promise.allSettled(
       batch.map(async item => {
         try {
-          if (item.entityType === 'sensor_record') {
+          if (item.operation === 'delete') {
+            if (item.entityType === 'sensor_record') {
+              await deleteSensorRecordRemote(item.entityId);
+            } else if (item.entityType === 'walk') {
+              await deleteWalkRemote(item.entityId);
+            }
+          } else if (item.entityType === 'sensor_record') {
             const record = await getSensorRecord(item.entityId);
             if (!record) {
               await markSyncSuccess(item.id);
               return;
             }
-            await uploadSensorRecord(record);
+            await uploadSensorRecord(
+              record,
+              parseUploadContext(item.payloadJson),
+            );
           } else if (item.entityType === 'annotation') {
             const payload = JSON.parse(
               item.payloadJson,

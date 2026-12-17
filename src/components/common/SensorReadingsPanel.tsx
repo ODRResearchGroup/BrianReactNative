@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, Dimensions } from 'react-native';
 import CustomRadarChart, { gasSeries, radarMax } from './CustomRadarChart';
 import {
-  GAS_SENSOR_DEFINITIONS,
+  SENSOR_DEFINITIONS,
   SensorValues,
   readSensor,
   sensorTitle,
@@ -24,10 +24,10 @@ export default function SensorReadingsPanel({
 }: Props) {
   const rows = useMemo(
     () =>
-      GAS_SENSOR_DEFINITIONS.map(s => ({
+      SENSOR_DEFINITIONS.map(s => ({
         ...s,
         value: readSensor(readings, s) ?? 0,
-      })).sort((a, b) => b.value - a.value),
+      })),
     [readings],
   );
   const series = useMemo(
@@ -47,8 +47,8 @@ export default function SensorReadingsPanel({
   return (
     <View style={styles.root}>
       <Text style={styles.bodyMuted}>
-        Each axis shows the raw reading from one gas sensor channel. The shape
-        changes as the sensor array responds to different substances in the air.
+        The radar shows the gas channels. Every sensor's raw reading is listed
+        below.
       </Text>
 
       <View style={styles.radarCard}>
@@ -61,9 +61,9 @@ export default function SensorReadingsPanel({
       </View>
 
       <View style={styles.sectionHead}>
-        <Text style={styles.sectionTitle}>All gas channels</Text>
+        <Text style={styles.sectionTitle}>All sensors</Text>
         <Text style={styles.bodyMuted}>
-          Raw signal from each gas channel, strongest first.
+          Raw reading from each sensor, in sensor order.
         </Text>
       </View>
 

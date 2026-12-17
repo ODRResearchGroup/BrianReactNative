@@ -155,7 +155,6 @@ const EXPORT_TIMESTAMP_FIELDS = new Set([
   'resumedAt',
   'endedAt',
   'syncedAt',
-  'influxSyncedAt',
   'createdAt',
   'exportedAt',
   'timestamp',
